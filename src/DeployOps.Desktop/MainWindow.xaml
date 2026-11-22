@@ -1,0 +1,264 @@
+<Window x:Class="DeployOps.Desktop.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:wv2="clr-namespace:Microsoft.Web.WebView2.Wpf;assembly=Microsoft.Web.WebView2.Wpf"
+        Title="DeployOps — 轻量级远端部署与服务管理系统"
+        Width="1400"
+        Height="880"
+        MinWidth="1024"
+        MinHeight="680"
+        ResizeMode="CanResize"
+        WindowStartupLocation="CenterScreen"
+        Background="{DynamicResource ShellBackgroundBrush}"
+        SourceInitialized="Window_SourceInitialized"
+        StateChanged="Window_StateChanged"
+        Loaded="Window_Loaded"
+        Closing="Window_Closing">
+
+    <WindowChrome.WindowChrome>
+        <WindowChrome CaptionHeight="38"
+                      ResizeBorderThickness="6"
+                      GlassFrameThickness="0"
+                      CornerRadius="0"
+                      UseAeroCaptionButtons="False" />
+    </WindowChrome.WindowChrome>
+
+    <Window.Resources>
+        <SolidColorBrush x:Key="ShellBackgroundBrush" Color="#020617" />
+        <SolidColorBrush x:Key="TitleBarBackgroundBrush" Color="#0F172A" />
+        <SolidColorBrush x:Key="ShellBorderBrush" Color="#1E293B" />
+        <SolidColorBrush x:Key="TitleForegroundBrush" Color="#F1F5F9" />
+        <SolidColorBrush x:Key="MutedForegroundBrush" Color="#94A3B8" />
+        <SolidColorBrush x:Key="CaptionHoverBrush" Color="#1E293B" />
+        <SolidColorBrush x:Key="PillBackgroundBrush" Color="#1E293B" />
+        <SolidColorBrush x:Key="PillBorderBrush" Color="#334155" />
+        <SolidColorBrush x:Key="PillForegroundBrush" Color="#34D399" />
+
+        <Style x:Key="CaptionButtonStyle" TargetType="Button">
+            <Setter Property="Width" Value="46" />
+            <Setter Property="Height" Value="38" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="Foreground" Value="{DynamicResource MutedForegroundBrush}" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Focusable" Value="False" />
+            <Setter Property="WindowChrome.IsHitTestVisibleInChrome" Value="True" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bd"
+                                Background="{TemplateBinding Background}">
+                            <ContentPresenter HorizontalAlignment="Center"
+                                              VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource CaptionHoverBrush}" />
+                                <Setter Property="Foreground" Value="{DynamicResource TitleForegroundBrush}" />
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Bd" Property="Opacity" Value="0.8" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="CloseCaptionButtonStyle" TargetType="Button" BasedOn="{StaticResource CaptionButtonStyle}">
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bd"
+                                Background="{TemplateBinding Background}">
+                            <ContentPresenter HorizontalAlignment="Center"
+                                              VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#E11D48" />
+                                <Setter Property="Foreground" Value="#FFFFFF" />
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#BE123C" />
+                                <Setter Property="Foreground" Value="#FFFFFF" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Window.Resources>
+
+    <Border x:Name="RootBorder"
+            Background="{DynamicResource ShellBackgroundBrush}"
+            BorderBrush="{DynamicResource ShellBorderBrush}"
+            BorderThickness="1">
+        <Grid>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="38" />
+                <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
+
+            <!-- Custom Themed Title Bar -->
+            <Border Grid.Row="0"
+                    Background="{DynamicResource TitleBarBackgroundBrush}"
+                    BorderBrush="{DynamicResource ShellBorderBrush}"
+                    BorderThickness="0,0,0,1">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+
+                    <!-- Left Branding & Status Pill -->
+                    <StackPanel Grid.Column="0"
+                                Orientation="Horizontal"
+                                VerticalAlignment="Center"
+                                Margin="12,0,0,0">
+                        <Border Width="22"
+                                Height="22"
+                                CornerRadius="6"
+                                Background="#4F46E5"
+                                Margin="0,0,9,0">
+                            <Path Data="M12 2L19 9L12 16L5 9L12 2Z"
+                                  Stretch="Uniform"
+                                  Margin="5"
+                                  Fill="White" />
+                        </Border>
+
+                        <TextBlock Text="DeployOps"
+                                   FontSize="12.5"
+                                   FontWeight="SemiBold"
+                                   Foreground="{DynamicResource TitleForegroundBrush}"
+                                   VerticalAlignment="Center" />
+
+                        <TextBlock Text="远端部署与服务管理"
+                                   FontSize="11.5"
+                                   Foreground="{DynamicResource MutedForegroundBrush}"
+                                   VerticalAlignment="Center"
+                                   Margin="8,0,0,0" />
+
+                        <Border Background="{DynamicResource PillBackgroundBrush}"
+                                BorderBrush="{DynamicResource PillBorderBrush}"
+                                BorderThickness="1"
+                                CornerRadius="10"
+                                Padding="8,2"
+                                Margin="12,0,0,0"
+                                VerticalAlignment="Center">
+                            <TextBlock x:Name="EndpointPillText"
+                                       Text="本地引擎启动中..."
+                                       FontFamily="Consolas, Cascadia Mono, monospace"
+                                       FontSize="10.5"
+                                       Foreground="{DynamicResource PillForegroundBrush}" />
+                        </Border>
+                    </StackPanel>
+
+                    <!-- Right Caption Controls -->
+                    <StackPanel Grid.Column="1"
+                                Orientation="Horizontal">
+                        <Button ToolTip="最小化"
+                                Style="{StaticResource CaptionButtonStyle}"
+                                Click="MinimizeButton_Click">
+                            <Path Data="M 0,5 H 10"
+                                  Width="10"
+                                  Height="10"
+                                  Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                  StrokeThickness="1.2" />
+                        </Button>
+
+                        <Button x:Name="MaxRestoreButton"
+                                ToolTip="最大化 / 还原"
+                                Style="{StaticResource CaptionButtonStyle}"
+                                Click="MaxRestoreButton_Click">
+                            <Path x:Name="MaxRestorePath"
+                                  Data="M 1,1 H 9 V 9 H 1 Z"
+                                  Width="10"
+                                  Height="10"
+                                  Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                  StrokeThickness="1.2" />
+                        </Button>
+
+                        <Button ToolTip="关闭"
+                                Style="{StaticResource CloseCaptionButtonStyle}"
+                                Click="CloseButton_Click">
+                            <Path Data="M 1,1 L 9,9 M 9,1 L 1,9"
+                                  Width="10"
+                                  Height="10"
+                                  Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                  StrokeThickness="1.2" />
+                        </Button>
+                    </StackPanel>
+                </Grid>
+            </Border>
+
+            <!-- Host Area: WebView2 + Themed Splash -->
+            <Grid Grid.Row="1"
+                  Background="{DynamicResource ShellBackgroundBrush}">
+                <wv2:WebView2 x:Name="WebView"
+                              Visibility="Collapsed" />
+
+                <Grid x:Name="SplashOverlay"
+                      Background="{DynamicResource ShellBackgroundBrush}">
+                    <StackPanel VerticalAlignment="Center"
+                                HorizontalAlignment="Center"
+                                MaxWidth="560"
+                                Margin="32">
+                        <Border Width="56"
+                                Height="56"
+                                CornerRadius="14"
+                                Background="#4F46E5"
+                                HorizontalAlignment="Center"
+                                Margin="0,0,0,18">
+                            <TextBlock Text="DO"
+                                       FontSize="22"
+                                       FontWeight="Bold"
+                                       Foreground="White"
+                                       VerticalAlignment="Center"
+                                       HorizontalAlignment="Center" />
+                        </Border>
+
+                        <TextBlock Text="DeployOps"
+                                   FontSize="24"
+                                   FontWeight="Bold"
+                                   Foreground="{DynamicResource TitleForegroundBrush}"
+                                   HorizontalAlignment="Center" />
+
+                        <TextBlock x:Name="StatusText"
+                                   Text="正在初始化本地服务引擎与 WebView2 工作台..."
+                                   FontSize="13"
+                                   Foreground="{DynamicResource MutedForegroundBrush}"
+                                   HorizontalAlignment="Center"
+                                   TextAlignment="Center"
+                                   TextWrapping="Wrap"
+                                   Margin="0,10,0,0" />
+
+                        <StackPanel x:Name="ErrorActionsPanel"
+                                    Visibility="Collapsed"
+                                    Orientation="Horizontal"
+                                    HorizontalAlignment="Center"
+                                    Margin="0,20,0,0">
+                            <Button x:Name="OpenBrowserButton"
+                                    Content="在系统浏览器中打开"
+                                    Padding="14,8"
+                                    Margin="0,0,10,0"
+                                    Background="#4F46E5"
+                                    Foreground="White"
+                                    BorderThickness="0"
+                                    Cursor="Hand"
+                                    Click="OpenBrowserButton_Click" />
+                            <Button x:Name="DownloadRuntimeButton"
+                                    Content="下载 WebView2 运行时"
+                                    Padding="14,8"
+                                    Background="{DynamicResource PillBackgroundBrush}"
+                                    Foreground="{DynamicResource TitleForegroundBrush}"
+                                    BorderBrush="{DynamicResource PillBorderBrush}"
+                                    BorderThickness="1"
+                                    Cursor="Hand"
+                                    Click="DownloadRuntimeButton_Click" />
+                        </StackPanel>
+                    </StackPanel>
+                </Grid>
+            </Grid>
+        </Grid>
+    </Border>
+</Window>
