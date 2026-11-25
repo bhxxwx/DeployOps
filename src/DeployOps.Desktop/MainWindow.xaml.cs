@@ -4,7 +4,9 @@ using System.IO;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Media;
+
 using DeployOps.Server.Hosting;
+
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Web.WebView2.Core;
 
@@ -39,14 +41,12 @@ public partial class MainWindow : Window
 
     private void Window_StateChanged(object? sender, EventArgs e)
     {
-        if (WindowState == WindowState.Maximized)
-        {
+        if (WindowState == WindowState.Maximized) {
             RootBorder.Padding = new Thickness(7);
             RootBorder.BorderThickness = new Thickness(0);
             MaxRestorePath.Data = Geometry.Parse(RestoreGeometry);
         }
-        else
-        {
+        else {
             RootBorder.Padding = new Thickness(0);
             RootBorder.BorderThickness = new Thickness(1);
             MaxRestorePath.Data = Geometry.Parse(MaximizeGeometry);
@@ -64,23 +64,21 @@ public partial class MainWindow : Window
 
     private async void Window_Loaded(object sender, RoutedEventArgs e)
     {
-        try
-        {
+        try {
             StatusText.Text = "正在启动本地 ASP.NET Core 服务引擎...";
             var baseDir = AppContext.BaseDirectory;
             var webRoot = ResolveWebRoot(baseDir);
 
             var explicitUrls = Environment.GetEnvironmentVariable("ASPNETCORE_URLS");
             var listenUrl = string.IsNullOrWhiteSpace(explicitUrls)
-                ? DeployOpsServerHost.ResolveAvailableLoopbackUrl(5080)
+                ? DeployOpsServerHost.ResolveAvailableLoopbackUrl(6501)
                 : explicitUrls;
 
             var serverArgs = _args.Where(a => !a.Equals("--dev", StringComparison.OrdinalIgnoreCase)).ToArray();
             var webApp = DeployOpsServerHost.BuildApp(serverArgs, baseDir, webRoot, listenUrl);
             await webApp.StartAsync();
 
-            if (_isShuttingDown)
-            {
+            if (_isShuttingDown) {
                 await webApp.StopAsync();
                 await webApp.DisposeAsync();
                 return;
@@ -102,18 +100,15 @@ public partial class MainWindow : Window
             StatusText.Text = "正在加载 WebView2 工作台界面...";
             await InitializeWebViewAsync(_targetUrl);
         }
-        catch (ObjectDisposedException) when (_isShuttingDown)
-        {
+        catch (ObjectDisposedException) when (_isShuttingDown) {
             // Window closed during startup
         }
-        catch (WebView2RuntimeNotFoundException ex)
-        {
+        catch (WebView2RuntimeNotFoundException ex) {
             _logger?.Error(ex, "未检测到 Microsoft Edge WebView2 运行时");
             EndpointPillText.Text = "WebView2 缺失";
             ShowStartupError("未检测到 Microsoft Edge WebView2 Runtime。本地服务已启动，您可以点击下方按钮直接在浏览器访问或安装 WebView2 运行时。");
         }
-        catch (Exception ex)
-        {
+        catch (Exception ex) {
             _logger?.Fatal(ex, "DeployOps 桌面外壳初始化失败");
             EndpointPillText.Text = "启动异常";
             ShowStartupError($"初始化失败：{ex.Message}");
@@ -138,54 +133,42 @@ public partial class MainWindow : Window
         WebView.CoreWebView2.Settings.IsStatusBarEnabled = false;
         WebView.CoreWebView2.Settings.AreDevToolsEnabled = true;
 
-        WebView.CoreWebView2.WebMessageReceived += (_, args) =>
-        {
-            try
-            {
+        WebView.CoreWebView2.WebMessageReceived += (_, args) => {
+            try {
                 using var doc = JsonDocument.Parse(args.WebMessageAsJson);
                 if (doc.RootElement.TryGetProperty("type", out var typeProp) &&
                     typeProp.GetString() == "theme-changed" &&
-                    doc.RootElement.TryGetProperty("theme", out var themeProp))
-                {
+                    doc.RootElement.TryGetProperty("theme", out var themeProp)) {
                     var isDark = !string.Equals(themeProp.GetString(), "light", StringComparison.OrdinalIgnoreCase);
-                    Dispatcher.Invoke(() =>
-                    {
+                    Dispatcher.Invoke(() => {
                         ApplyTheme(isDark);
                         SaveThemePreference(isDark);
                     });
                 }
             }
-            catch
-            {
+            catch {
                 // Ignore unrelated messages
             }
         };
 
-        WebView.CoreWebView2.NewWindowRequested += (_, args) =>
-        {
-            if (!string.IsNullOrWhiteSpace(args.Uri))
-            {
+        WebView.CoreWebView2.NewWindowRequested += (_, args) => {
+            if (!string.IsNullOrWhiteSpace(args.Uri)) {
                 args.Handled = true;
-                try
-                {
+                try {
                     Process.Start(new ProcessStartInfo(args.Uri) { UseShellExecute = true });
                 }
-                catch (Exception ex)
-                {
+                catch (Exception ex) {
                     _logger?.Warning(ex, "打开外部链接失败: {Uri}", args.Uri);
                 }
             }
         };
 
-        WebView.NavigationCompleted += (_, args) =>
-        {
-            if (args.IsSuccess)
-            {
+        WebView.NavigationCompleted += (_, args) => {
+            if (args.IsSuccess) {
                 SplashOverlay.Visibility = Visibility.Collapsed;
                 WebView.Visibility = Visibility.Visible;
             }
-            else
-            {
+            else {
                 _logger?.Warning("WebView2 页面导航失败: WebErrorStatus={Status}", args.WebErrorStatus);
                 ShowStartupError($"页面加载失败 ({args.WebErrorStatus})，可尝试点击下方按钮在系统浏览器中打开。");
             }
@@ -198,8 +181,7 @@ public partial class MainWindow : Window
     {
         _isDarkTheme = isDark;
 
-        if (isDark)
-        {
+        if (isDark) {
             SetBrush("ShellBackgroundBrush", "#020617");
             SetBrush("TitleBarBackgroundBrush", "#0F172A");
             SetBrush("ShellBorderBrush", "#1E293B");
@@ -210,8 +192,7 @@ public partial class MainWindow : Window
             SetBrush("PillBorderBrush", "#334155");
             SetBrush("PillForegroundBrush", "#34D399");
         }
-        else
-        {
+        else {
             SetBrush("ShellBackgroundBrush", "#F8FAFC");
             SetBrush("TitleBarBackgroundBrush", "#FFFFFF");
             SetBrush("ShellBorderBrush", "#E2E8F0");
@@ -248,16 +229,13 @@ public partial class MainWindow : Window
 
     private static bool LoadSavedThemePreference()
     {
-        try
-        {
-            if (File.Exists(ThemePreferencePath))
-            {
+        try {
+            if (File.Exists(ThemePreferencePath)) {
                 var content = File.ReadAllText(ThemePreferencePath).Trim();
                 return !string.Equals(content, "light", StringComparison.OrdinalIgnoreCase);
             }
         }
-        catch
-        {
+        catch {
             // ignore
         }
         return true;
@@ -265,14 +243,12 @@ public partial class MainWindow : Window
 
     private static void SaveThemePreference(bool isDark)
     {
-        try
-        {
+        try {
             var dir = Path.GetDirectoryName(ThemePreferencePath);
             if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
             File.WriteAllText(ThemePreferencePath, isDark ? "dark" : "light");
         }
-        catch
-        {
+        catch {
             // ignore
         }
     }
@@ -286,16 +262,14 @@ public partial class MainWindow : Window
 
     private void OpenBrowserButton_Click(object sender, RoutedEventArgs e)
     {
-        if (!string.IsNullOrWhiteSpace(_targetUrl))
-        {
+        if (!string.IsNullOrWhiteSpace(_targetUrl)) {
             Process.Start(new ProcessStartInfo(_targetUrl) { UseShellExecute = true });
         }
     }
 
     private void DownloadRuntimeButton_Click(object sender, RoutedEventArgs e)
     {
-        Process.Start(new ProcessStartInfo("https://developer.microsoft.com/microsoft-edge/webview2/")
-        {
+        Process.Start(new ProcessStartInfo("https://developer.microsoft.com/microsoft-edge/webview2/") {
             UseShellExecute = true
         });
     }
@@ -309,24 +283,20 @@ public partial class MainWindow : Window
     internal async Task ShutdownServerAsync()
     {
         var webApp = Interlocked.Exchange(ref _webApp, null);
-        if (webApp is null)
-        {
+        if (webApp is null) {
             return;
         }
 
         var sw = Stopwatch.StartNew();
-        try
-        {
-            await Task.Run(async () =>
-            {
+        try {
+            await Task.Run(async () => {
                 using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(500));
                 await webApp.StopAsync(cts.Token);
                 await webApp.DisposeAsync();
             });
             _logger?.Information("内嵌服务已优雅关闭 ({ElapsedMs} ms)", sw.ElapsedMilliseconds);
         }
-        catch (Exception ex)
-        {
+        catch (Exception ex) {
             _logger?.Warning(ex, "关闭内嵌服务时出现警告 ({ElapsedMs} ms)", sw.ElapsedMilliseconds);
         }
     }
@@ -334,17 +304,14 @@ public partial class MainWindow : Window
     private static string ResolveWebRoot(string baseDir)
     {
         var localWwwRoot = Path.Combine(baseDir, "wwwroot");
-        if (Directory.Exists(localWwwRoot))
-        {
+        if (Directory.Exists(localWwwRoot)) {
             return localWwwRoot;
         }
 
         var dir = new DirectoryInfo(baseDir);
-        while (dir is not null)
-        {
+        while (dir is not null) {
             var devServerWwwRoot = Path.Combine(dir.FullName, "src", "DeployOps.Server", "wwwroot");
-            if (Directory.Exists(devServerWwwRoot))
-            {
+            if (Directory.Exists(devServerWwwRoot)) {
                 return devServerWwwRoot;
             }
             dir = dir.Parent;

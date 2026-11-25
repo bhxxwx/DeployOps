@@ -55,6 +55,9 @@ public sealed record DeleteCertbotCertificateRequest(
     string ConfirmCertName,
     bool RevokeBeforeDelete = false);
 
+public sealed record InstallCertbotCertificateRequest(
+    string Installer = "nginx");
+
 public sealed record RenewCertbotRequest(
     bool DryRun = false,
     string? CertName = null);
@@ -63,4 +66,7 @@ public sealed record CertbotCommandResultDto(
     bool Success,
     string CommandSummary,
     string Output,
-    CertbotOverviewDto? UpdatedOverview = null);
+    CertbotOverviewDto? UpdatedOverview = null,
+    bool CertificateSaved = false,
+    string? Hint = null,
+    string? SuggestedInstallCertName = null);

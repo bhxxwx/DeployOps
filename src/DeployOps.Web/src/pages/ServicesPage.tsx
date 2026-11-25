@@ -2,9 +2,11 @@ import { useEffect, useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
+  Cpu,
   FileText,
   FolderPlus,
   Loader2,
+  MemoryStick,
   Pencil,
   Play,
   Plus,
@@ -64,6 +66,16 @@ export function ServicesPage() {
   const [scope, setScope] = useState<'custom' | 'all'>('custom');
   const [search, setSearch] = useState('');
   const [stateFilter, setStateFilter] = useState<'all' | 'active' | 'inactive' | 'failed'>('all');
+  const [autoRefreshMetrics, setAutoRefreshMetrics] = useState(false);
+
+  const metricsQuery = useQuery({
+    queryKey: ['host-live-metrics', selectedHostId],
+    queryFn: () => hostsApi.liveMetrics(selectedHostId),
+    enabled: selectedHostId > 0,
+    retry: false,
+    refetchInterval: autoRefreshMetrics ? 5000 : false,
+    refetchIntervalInBackground: false,
+  });
 
   const servicesQuery = useQuery({
     queryKey: ['systemd-services', selectedHostId, scope],
@@ -181,6 +193,138 @@ export function ServicesPage() {
           </button>
         </div>
       </div>
+
+      {/* Live Host CPU & Memory Metrics */}
+      {selectedHostId > 0 && (() => {
+        const metrics = metricsQuery.data;
+        const cpuPct = metrics?.cpuUsagePercent ?? null;
+        const memPct = metrics?.memoryUsagePercent ?? null;
+        const getBarColor = (pct: number | null, normalColor: string) =>
+          pct === null ? 'bg-slate-400' : pct >= 85 ? 'bg-rose-500' : pct >= 70 ? 'bg-amber-500' : normalColor;
+        const getTextColor = (pct: number | null) =>
+          pct === null
+            ? 'text-slate-400'
+            : pct >= 85
+            ? 'text-rose-500'
+            : pct >= 70
+            ? 'text-amber-500'
+            : 'text-slate-900 dark:text-slate-100';
+
+        return (
+          <div className="space-y-2">
+            {metricsQuery.error && (
+              <div className="px-3.5 py-2 rounded-lg bg-amber-500/10 border border-amber-500/30 text-xs text-amber-600 dark:text-amber-400 flex items-center justify-between gap-2">
+                <span>
+                  实时资源采集失败：
+                  {metricsQuery.error instanceof Error ? metricsQuery.error.message : '无法读取服务器 CPU/内存信息'}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void metricsQuery.refetch()}
+                  className="underline font-medium shrink-0"
+                >
+                  重试
+                </button>
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {/* CPU Card */}
+              <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-xs font-medium text-slate-500 dark:text-slate-400">
+                    <Cpu className="w-4 h-4 text-indigo-500" />
+                    <span>CPU 使用率</span>
+                  </div>
+                  <span className={`text-lg font-bold font-mono ${getTextColor(cpuPct)}`}>
+                    {cpuPct !== null ? `${cpuPct.toFixed(1)}%` : metricsQuery.isLoading ? '...' : '-'}
+                  </span>
+                </div>
+
+                <div className="h-2 w-full rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
+                  <div
+                    className={`h-full rounded-full transition-all duration-300 ${getBarColor(cpuPct, 'bg-indigo-500')}`}
+                    style={{ width: `${Math.max(0, Math.min(100, cpuPct ?? 0))}%` }}
+                  />
+                </div>
+
+                <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400 font-mono">
+                  <span>{metrics?.cpuCores ? `${metrics.cpuCores} 核` : '核心数 -'}</span>
+                  <span className="truncate" title="1 / 5 / 15 分钟平均负载">
+                    Load: {metrics?.loadAverage || '-'}
+                  </span>
+                </div>
+              </div>
+
+              {/* Memory Card */}
+              <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-xs font-medium text-slate-500 dark:text-slate-400">
+                    <MemoryStick className="w-4 h-4 text-emerald-500" />
+                    <span>内存使用率</span>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setAutoRefreshMetrics((prev) => !prev)}
+                      className={`inline-flex items-center gap-1.5 px-2 py-0.5 text-[11px] font-medium rounded-md border transition-colors ${
+                        autoRefreshMetrics
+                          ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
+                          : 'border-slate-200 dark:border-slate-700 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800'
+                      }`}
+                      title="开启后每 5 秒自动采集一次（切至后台自动暂停）"
+                    >
+                      <span
+                        className={`w-1.5 h-1.5 rounded-full ${
+                          autoRefreshMetrics ? 'bg-emerald-500 animate-pulse' : 'bg-slate-400'
+                        }`}
+                      />
+                      5s 自动刷新
+                    </button>
+                    <button
+                      type="button"
+                      disabled={metricsQuery.isFetching}
+                      onClick={() => void metricsQuery.refetch()}
+                      className="p-1 rounded-md border border-slate-200 dark:border-slate-700 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40"
+                      title="立即刷新 CPU 与内存指标"
+                    >
+                      <RefreshCw className={`w-3.5 h-3.5 ${metricsQuery.isFetching ? 'animate-spin' : ''}`} />
+                    </button>
+                    <span className={`text-lg font-bold font-mono min-w-[54px] text-right ${getTextColor(memPct)}`}>
+                      {memPct !== null ? `${memPct.toFixed(1)}%` : metricsQuery.isLoading ? '...' : '-'}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="h-2 w-full rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
+                  <div
+                    className={`h-full rounded-full transition-all duration-300 ${getBarColor(memPct, 'bg-emerald-500')}`}
+                    style={{ width: `${Math.max(0, Math.min(100, memPct ?? 0))}%` }}
+                  />
+                </div>
+
+                <div className="flex items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400 font-mono">
+                  <span className="truncate">
+                    已用:{' '}
+                    {metrics?.memoryUsedBytes !== null &&
+                    metrics?.memoryUsedBytes !== undefined &&
+                    metrics?.memoryTotalBytes
+                      ? `${formatBytes(metrics.memoryUsedBytes)} / ${formatBytes(metrics.memoryTotalBytes)}`
+                      : '-'}
+                  </span>
+                  <span className="truncate">
+                    Swap:{' '}
+                    {metrics?.swapTotalBytes && metrics.swapTotalBytes > 0
+                      ? `${formatBytes(metrics.swapUsedBytes ?? 0)} / ${formatBytes(metrics.swapTotalBytes)}`
+                      : '未启用'}
+                  </span>
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Filter Bar */}
       <div className="flex flex-wrap items-center justify-between gap-3 p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60">

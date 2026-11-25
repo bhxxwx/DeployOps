@@ -57,4 +57,18 @@ public sealed record HostProbeResultDto(
     string? SudoNote,
     DateTimeOffset ProbedAt);
 
+public sealed record HostLiveMetricsDto(
+    int HostId,
+    double? CpuUsagePercent,
+    int? CpuCores,
+    string? LoadAverage,
+    long? MemoryTotalBytes,
+    long? MemoryUsedBytes,
+    long? MemoryAvailableBytes,
+    double? MemoryUsagePercent,
+    long? SwapTotalBytes,
+    long? SwapUsedBytes,
+    double? SwapUsagePercent,
+    DateTimeOffset CollectedAt);
+
 public sealed record TrustFingerprintRequest(string Fingerprint);

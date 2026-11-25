@@ -6,6 +6,7 @@ import {
   ChevronDown,
   ChevronRight,
   FileText,
+  FolderOpen,
   GitCompare,
   Pencil,
   RotateCcw,
@@ -165,6 +166,13 @@ export function ProjectDetailPage() {
               journalctl ({project.boundServiceUnit})
             </button>
           )}
+          <Link
+            to={`/projects/${project.id}/files`}
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
+          >
+            <FolderOpen className="w-3.5 h-3.5 text-amber-500" />
+            文件管理
+          </Link>
           <button
             type="button"
             onClick={() => setEditOpen(true)}

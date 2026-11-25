@@ -14,6 +14,7 @@ public interface ICertbotServiceManager
 {
     Task<CertbotOverviewDto> GetOverviewAsync(int hostId, CancellationToken ct = default);
     Task<CertbotCommandResultDto> IssueOrUpdateCertificateAsync(int hostId, IssueCertbotCertificateRequest request, CancellationToken ct = default);
+    Task<CertbotCommandResultDto> InstallCertificateAsync(int hostId, string certName, InstallCertbotCertificateRequest request, CancellationToken ct = default);
     Task<CertbotCommandResultDto> DeleteCertificateAsync(int hostId, string certName, DeleteCertbotCertificateRequest request, CancellationToken ct = default);
     Task<CertbotCommandResultDto> RenewCertificatesAsync(int hostId, RenewCertbotRequest request, CancellationToken ct = default);
     Task<CertbotCommandResultDto> InstallCertbotAsync(int hostId, InstallCertbotRequest request, CancellationToken ct = default);
@@ -39,6 +40,12 @@ public sealed partial class CertbotServiceManager(
 
     [GeneratedRegex(@"(\d+(?:\.\d+)?)\s*(weeks?|w|days?|d|hours?|hr|h|minutes?|min|msec|ms|usec|us|seconds?|sec|s|m)", RegexOptions.IgnoreCase | RegexOptions.Compiled)]
     private static partial Regex DurationTokenRegex();
+
+    [GeneratedRegex(@"Could not automatically find a matching server block for\s+([^\s'""]+)", RegexOptions.IgnoreCase | RegexOptions.Compiled)]
+    private static partial Regex MissingServerBlockRegex();
+
+    [GeneratedRegex(@"certbot\s+install\s+--cert-name\s+([^\s'""]+)", RegexOptions.IgnoreCase | RegexOptions.Compiled)]
+    private static partial Regex InstallCertNameHintRegex();
 
     private const string ProbeScript = """
         echo "__CERTBOT_BIN__=$(command -v certbot 2>/dev/null || true)"
@@ -201,18 +208,33 @@ public sealed partial class CertbotServiceManager(
 
         var output = CombineCommandOutput(res);
         var success = res.ExitCode == 0;
+        var certNameForAnalysis = validCertName ?? validDomains[0];
+
+        bool certificateSaved = false;
+        string? hint = null;
+        string? suggestedInstallCertName = null;
 
         if (success)
         {
             logger.LogInformation(
                 "Certbot 签发/更新成功 | HostId={HostId} Mode={Mode} CertName={CertName} Domains={Domains}",
-                hostId, mode, validCertName ?? validDomains[0], string.Join(',', validDomains));
+                hostId, mode, certNameForAnalysis, string.Join(',', validDomains));
         }
         else
         {
-            logger.LogWarning(
-                "Certbot 签发/更新失败 | HostId={HostId} Mode={Mode} ExitCode={ExitCode} Output={Output}",
-                hostId, mode, res.ExitCode, output);
+            (certificateSaved, hint, suggestedInstallCertName) = AnalyzeIssueOrInstallOutput(output, certNameForAnalysis, isInstallOnly: false);
+            if (certificateSaved)
+            {
+                logger.LogWarning(
+                    "Certbot 证书已签发保存但自动安装到 Nginx 失败 | HostId={HostId} Mode={Mode} CertName={CertName} ExitCode={ExitCode} Output={Output}",
+                    hostId, mode, suggestedInstallCertName ?? certNameForAnalysis, res.ExitCode, output);
+            }
+            else
+            {
+                logger.LogWarning(
+                    "Certbot 签发/更新失败 | HostId={HostId} Mode={Mode} ExitCode={ExitCode} Output={Output}",
+                    hostId, mode, res.ExitCode, output);
+            }
         }
 
         var updated = await TryGetOverviewAsync(host, hostId, ct);
@@ -220,7 +242,65 @@ public sealed partial class CertbotServiceManager(
             success,
             command,
             string.IsNullOrWhiteSpace(output) ? (success ? "执行成功" : $"命令退出码: {res.ExitCode}") : output,
-            updated);
+            updated,
+            certificateSaved,
+            hint,
+            suggestedInstallCertName);
+    }
+
+    public async Task<CertbotCommandResultDto> InstallCertificateAsync(
+        int hostId,
+        string certName,
+        InstallCertbotCertificateRequest request,
+        CancellationToken ct = default)
+    {
+        var validCertName = PosixShellEscaper.ValidateCertName(certName);
+        var installer = NormalizeInstaller(request.Installer);
+        var host = await LoadHostAsync(hostId, ct);
+
+        var command = BuildInstallCertificateCommand(validCertName, installer);
+
+        var scrubber = new SecretScrubber();
+        using var session = sessionFactory.CreateSession(host, scrubber);
+        using var ssh = await session.ConnectSshAsync(ct);
+
+        var res = await executor.ExecuteAsync(
+            ssh,
+            host,
+            command,
+            requiresSudo: true,
+            scrubber,
+            commandTimeout: TimeSpan.FromMinutes(2),
+            ct: ct);
+
+        var output = CombineCommandOutput(res);
+        var success = res.ExitCode == 0;
+        string? hint = null;
+        string? suggestedInstallCertName = null;
+
+        if (success)
+        {
+            logger.LogInformation(
+                "Certbot 安装证书到配置成功 | HostId={HostId} CertName={CertName} Installer={Installer}",
+                hostId, validCertName, installer);
+        }
+        else
+        {
+            (_, hint, suggestedInstallCertName) = AnalyzeIssueOrInstallOutput(output, validCertName, isInstallOnly: true);
+            logger.LogWarning(
+                "Certbot 安装证书到配置失败 | HostId={HostId} CertName={CertName} Installer={Installer} ExitCode={ExitCode} Output={Output}",
+                hostId, validCertName, installer, res.ExitCode, output);
+        }
+
+        var updated = await TryGetOverviewAsync(host, hostId, ct);
+        return new CertbotCommandResultDto(
+            success,
+            command,
+            string.IsNullOrWhiteSpace(output) ? (success ? $"已将证书 {validCertName} 安装到 {installer}" : $"命令退出码: {res.ExitCode}") : output,
+            updated,
+            false,
+            hint,
+            suggestedInstallCertName);
     }
 
     public async Task<CertbotCommandResultDto> DeleteCertificateAsync(
@@ -676,8 +756,18 @@ public sealed partial class CertbotServiceManager(
         var m = (mode ?? "nginx").Trim().ToLowerInvariant();
         return m switch
         {
-            "nginx" or "webroot" or "standalone" => m,
-            _ => throw new DeployOpsException("INVALID_CERTBOT_MODE", $"不支持的 Certbot 签发模式: {mode}，仅支持 nginx / webroot / standalone。")
+            "nginx" or "nginx-certonly" or "webroot" or "standalone" => m,
+            _ => throw new DeployOpsException("INVALID_CERTBOT_MODE", $"不支持的 Certbot 签发模式: {mode}，仅支持 nginx / nginx-certonly / webroot / standalone。")
+        };
+    }
+
+    internal static string NormalizeInstaller(string? installer)
+    {
+        var normalized = (installer ?? "nginx").Trim().ToLowerInvariant();
+        return normalized switch
+        {
+            "nginx" => normalized,
+            _ => throw new DeployOpsException("INVALID_CERTBOT_INSTALLER", $"不支持的 Certbot 安装器: {installer}，仅支持 nginx。")
         };
     }
 
@@ -696,6 +786,10 @@ public sealed partial class CertbotServiceManager(
         switch (mode)
         {
             case "nginx":
+                args.Add("--nginx");
+                break;
+            case "nginx-certonly":
+                args.Add("certonly");
                 args.Add("--nginx");
                 break;
             case "webroot":
@@ -753,6 +847,72 @@ public sealed partial class CertbotServiceManager(
         }
 
         return string.Join(' ', args);
+    }
+
+    internal static string BuildInstallCertificateCommand(string validCertName, string installer)
+    {
+        var normalizedInstaller = NormalizeInstaller(installer);
+        return $"certbot install --non-interactive --installer {normalizedInstaller} --cert-name {PosixShellEscaper.Escape(validCertName)}";
+    }
+
+    internal static (bool CertificateSaved, string? Hint, string? SuggestedInstallCertName) AnalyzeIssueOrInstallOutput(
+        string output,
+        string? fallbackCertName,
+        bool isInstallOnly = false)
+    {
+        if (string.IsNullOrWhiteSpace(output))
+        {
+            return (false, null, null);
+        }
+
+        var missingDomains = MissingServerBlockRegex()
+            .Matches(output)
+            .Select(m => m.Groups[1].Value.Trim().TrimEnd('.', ',', ';', ':'))
+            .Where(d => !string.IsNullOrWhiteSpace(d))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        var certSaved = !isInstallOnly &&
+                        (output.Contains("Successfully received certificate", StringComparison.OrdinalIgnoreCase) ||
+                         output.Contains("Certificate is saved at:", StringComparison.OrdinalIgnoreCase));
+
+        var installFailed = output.Contains("Could not install certificate", StringComparison.OrdinalIgnoreCase) ||
+                            output.Contains("could not be installed", StringComparison.OrdinalIgnoreCase) ||
+                            missingDomains.Count > 0;
+
+        if (certSaved && installFailed)
+        {
+            string? suggestedCertName = null;
+            var certNameMatch = InstallCertNameHintRegex().Match(output);
+            if (certNameMatch.Success)
+            {
+                var candidate = certNameMatch.Groups[1].Value.Trim().TrimEnd('.', ',', ';', ':');
+                try
+                {
+                    suggestedCertName = PosixShellEscaper.ValidateCertName(candidate);
+                }
+                catch (DeployOpsException)
+                {
+                    suggestedCertName = null;
+                }
+            }
+
+            suggestedCertName ??= fallbackCertName;
+
+            var hint = missingDomains.Count > 0
+                ? $"证书已签发并保存（请勿重复签发以免触发 Let's Encrypt 限频），仅自动写入 Nginx 配置失败：未找到 {string.Join(", ", missingDomains)} 对应的 Nginx server_name。请先在 Nginx 管理页补齐对应 server 块，再点击「安装到 Nginx」，或直接手动配置 ssl_certificate 并重载 Nginx。"
+                : "证书已签发并保存（请勿重复签发以免触发 Let's Encrypt 限频），但自动写入 Nginx 配置失败。请修复 Nginx 配置后点击「安装到 Nginx」，或手动配置证书路径。";
+
+            return (true, hint, suggestedCertName);
+        }
+
+        if (!certSaved && missingDomains.Count > 0)
+        {
+            var hint = $"未在当前已启用的 Nginx 配置中找到 {string.Join(", ", missingDomains)} 对应的 server_name。请先在 Nginx 管理页添加并启用对应 server 块后重试。";
+            return (false, hint, isInstallOnly ? fallbackCertName : null);
+        }
+
+        return (certSaved, null, null);
     }
 
     internal static string BuildDeleteCommand(string validCertName, bool revokeBeforeDelete)

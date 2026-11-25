@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Check, Copy, FileText, Loader2, RefreshCw, Search, Terminal, X } from 'lucide-react';
 import { nginxApi } from '../../api/client';
 import { CustomSelect } from '../CustomSelect';
+import { ResizableRightDrawer } from '../ResizableRightDrawer';
 
 interface NginxLogsModalProps {
   open: boolean;
@@ -82,9 +83,8 @@ export function NginxLogsModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-end bg-black/50 backdrop-blur-xs">
-      <div className="w-full max-w-4xl h-full bg-white dark:bg-slate-900 border-l border-slate-200 dark:border-slate-800 flex flex-col shadow-2xl">
-        <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-200 dark:border-slate-800">
+    <ResizableRightDrawer open={open} resetKey={hostId}>
+      <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-200 dark:border-slate-800">
           <div className="flex items-center gap-2.5 min-w-0">
             <FileText className="w-5 h-5 text-indigo-500 shrink-0" />
             <div className="min-w-0">
@@ -205,7 +205,6 @@ export function NginxLogsModal({
             )}
           </div>
         </div>
-      </div>
-    </div>
+    </ResizableRightDrawer>
   );
 }

@@ -35,6 +35,7 @@ import {
   Terminal,
   Trash2,
   Undo2,
+  WrapText,
   X,
   XCircle,
 } from 'lucide-react';
@@ -193,6 +194,8 @@ export function NginxPage() {
   const [saveFeedback, setSaveFeedback] = useState<SaveNginxFileResultDto | null>(null);
   const [errorLine, setErrorLine] = useState<number | null>(null);
   const [jumpTrigger, setJumpTrigger] = useState(0);
+  const [wordWrap, setWordWrap] = useState<'on' | 'off'>('off');
+  const [cursorPos, setCursorPos] = useState({ lineNumber: 1, column: 1 });
 
   // Page-level commands & errors
   const [busyAction, setBusyAction] = useState<string | null>(null);
@@ -223,6 +226,7 @@ export function NginxPage() {
       setFileLoadError(null);
       setSaveFeedback(null);
       setErrorLine(null);
+      setCursorPos({ lineNumber: 1, column: 1 });
       try {
         const res = await nginxApi.getFile(selectedHostId, path);
         setFileMeta(res);
@@ -1117,6 +1121,20 @@ export function NginxPage() {
 
                       <button
                         type="button"
+                        onClick={() => setWordWrap((prev) => (prev === 'on' ? 'off' : 'on'))}
+                        className={`inline-flex items-center gap-1 px-2 py-1 text-xs rounded-lg border transition-colors ${
+                          wordWrap === 'on'
+                            ? 'border-indigo-500/40 bg-indigo-500/10 text-indigo-600 dark:text-indigo-400'
+                            : 'border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800'
+                        }`}
+                        title="切换自动换行"
+                      >
+                        <WrapText className="w-3.5 h-3.5" />
+                        换行
+                      </button>
+
+                      <button
+                        type="button"
                         disabled={Boolean(fileMeta?.isProtected) || loadingFile}
                         onClick={() => setRenameOpen(true)}
                         title={fileMeta?.isProtected ? '核心文件禁止重命名' : '重命名或移动文件'}
@@ -1210,7 +1228,7 @@ export function NginxPage() {
                   )}
 
                   {/* Monaco Editor */}
-                  <div className="flex-1 min-h-0 mt-2">
+                  <div className="flex-1 min-h-0 bg-white dark:bg-[#0b1120]">
                     {loadingFile ? (
                       <div className="h-full flex items-center justify-center text-sm text-slate-400 gap-2">
                         <Loader2 className="w-4 h-4 animate-spin" /> 正在读取 /etc/nginx/{selectedPath}...
@@ -1227,6 +1245,8 @@ export function NginxPage() {
                             void handleSave(false);
                           }
                         }}
+                        onCursorChange={setCursorPos}
+                        wordWrap={wordWrap}
                         errorLine={errorLine}
                         jumpTrigger={jumpTrigger}
                       />
@@ -1235,7 +1255,7 @@ export function NginxPage() {
 
                   {/* Editor Footer Bar */}
                   <div className="px-4 py-2.5 border-t border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/40 flex flex-wrap items-center justify-between gap-3 shrink-0">
-                    <div className="flex flex-wrap items-center gap-2 text-xs">
+                    <div className="flex flex-wrap items-center gap-3 text-xs">
                       <label className="inline-flex items-center gap-1.5 text-slate-600 dark:text-slate-300 cursor-pointer select-none">
                         <input
                           type="checkbox"
@@ -1250,6 +1270,9 @@ export function NginxPage() {
                           仅保存不校验，适用于跨文件分步修改
                         </span>
                       )}
+                      <span className="hidden md:inline text-[11px] font-mono text-slate-400">
+                        Ln {cursorPos.lineNumber}, Col {cursorPos.column} · Ctrl+S 保存
+                      </span>
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2">

@@ -155,7 +155,7 @@ export function NginxBackupsModal({
           </div>
 
           {/* Preview Editor */}
-          <div className="flex-1 min-w-0 flex flex-col">
+          <div className="flex-1 min-w-0 flex flex-col overflow-hidden bg-white dark:bg-[#0b1120]">
             {loadingPreview ? (
               <div className="flex-1 flex items-center justify-center text-xs text-slate-400 gap-2">
                 <Loader2 className="w-4 h-4 animate-spin" /> 正在读取备份文件内容...

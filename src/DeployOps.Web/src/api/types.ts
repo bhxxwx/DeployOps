@@ -22,6 +22,21 @@ export interface HostProbeResultDto {
   probedAt: string;
 }
 
+export interface HostLiveMetricsDto {
+  hostId: number;
+  cpuUsagePercent?: number | null;
+  cpuCores?: number | null;
+  loadAverage?: string | null;
+  memoryTotalBytes?: number | null;
+  memoryUsedBytes?: number | null;
+  memoryAvailableBytes?: number | null;
+  memoryUsagePercent?: number | null;
+  swapTotalBytes?: number | null;
+  swapUsedBytes?: number | null;
+  swapUsagePercent?: number | null;
+  collectedAt: string;
+}
+
 export interface HostDto {
   id: number;
   name: string;
@@ -409,13 +424,17 @@ export interface ConfigureCertbotAutoRenewRequest {
 
 export interface IssueCertbotCertificateRequest {
   domains: string[];
-  mode: 'nginx' | 'webroot' | 'standalone';
+  mode: 'nginx' | 'nginx-certonly' | 'webroot' | 'standalone';
   certName?: string | null;
   webrootPath?: string | null;
   email?: string | null;
   staging: boolean;
   expandExisting: boolean;
   forceRenewal: boolean;
+}
+
+export interface InstallCertbotCertificateRequest {
+  installer: 'nginx';
 }
 
 export interface RenewCertbotRequest {
@@ -428,6 +447,9 @@ export interface CertbotCommandResultDto {
   commandSummary: string;
   output: string;
   updatedOverview?: CertbotOverviewDto | null;
+  certificateSaved?: boolean;
+  hint?: string | null;
+  suggestedInstallCertName?: string | null;
 }
 
 export type NginxConfigCategory = 'main' | 'site' | 'snippet' | 'params' | 'other';
@@ -573,4 +595,72 @@ export interface NginxLogsResponseDto {
 export interface NginxFullDumpResponseDto {
   success: boolean;
   content: string;
+}
+
+export interface ProjectFileEntryDto {
+  name: string;
+  relativePath: string;
+  isDirectory: boolean;
+  isSymlink: boolean;
+  sizeBytes: number;
+  modifiedAtUnix: number;
+  permissions?: string | null;
+  isProtected: boolean;
+}
+
+export interface ProjectDirectoryListingDto {
+  projectId: number;
+  projectName: string;
+  remoteRootDir: string;
+  currentRelativePath: string;
+  rootExists: boolean;
+  entries: ProjectFileEntryDto[];
+}
+
+export interface ProjectFileContentDto {
+  relativePath: string;
+  fileName: string;
+  fullPath: string;
+  sizeBytes: number;
+  modifiedAtUnix: number;
+  permissions?: string | null;
+  isProtected: boolean;
+  isBinary: boolean;
+  isTooLarge: boolean;
+  isEditable: boolean;
+  nonEditableReason?: string | null;
+  content?: string | null;
+}
+
+export interface SaveProjectFileRequest {
+  relativePath: string;
+  content: string;
+  restartBoundService?: boolean;
+}
+
+export interface SaveProjectFileResultDto {
+  success: boolean;
+  relativePath: string;
+  sizeBytes: number;
+  modifiedAtUnix: number;
+  serviceRestarted: boolean;
+  message: string;
+}
+
+export interface CreateProjectFileEntryRequest {
+  parentRelativePath?: string | null;
+  name: string;
+  isDirectory: boolean;
+  initialContent?: string | null;
+}
+
+export interface RenameProjectFileEntryRequest {
+  relativePath: string;
+  newName: string;
+}
+
+export interface ProjectFileActionResultDto {
+  success: boolean;
+  relativePath: string;
+  message: string;
 }

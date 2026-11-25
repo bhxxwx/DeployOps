@@ -146,6 +146,24 @@ public sealed class ApiIntegrationTests : IDisposable
         Assert.Equal(HttpStatusCode.BadRequest, certInvalidDomain.StatusCode);
         Assert.Contains("INVALID_DOMAIN", await certInvalidDomain.Content.ReadAsStringAsync());
 
+        var certInvalidMode = await _client.PostAsJsonAsync(
+            $"/api/hosts/{host.Id}/certbot/certificates",
+            new IssueCertbotCertificateRequest(["example.com"], "apache"));
+        Assert.Equal(HttpStatusCode.BadRequest, certInvalidMode.StatusCode);
+        Assert.Contains("INVALID_CERTBOT_MODE", await certInvalidMode.Content.ReadAsStringAsync());
+
+        var certInstallInvalidName = await _client.PostAsJsonAsync(
+            $"/api/hosts/{host.Id}/certbot/certificates/bad%20name/install",
+            new InstallCertbotCertificateRequest("nginx"));
+        Assert.Equal(HttpStatusCode.BadRequest, certInstallInvalidName.StatusCode);
+        Assert.Contains("INVALID_CERT_NAME", await certInstallInvalidName.Content.ReadAsStringAsync());
+
+        var certInstallInvalidInstaller = await _client.PostAsJsonAsync(
+            $"/api/hosts/{host.Id}/certbot/certificates/example.com/install",
+            new InstallCertbotCertificateRequest("apache"));
+        Assert.Equal(HttpStatusCode.BadRequest, certInstallInvalidInstaller.StatusCode);
+        Assert.Contains("INVALID_CERTBOT_INSTALLER", await certInstallInvalidInstaller.Content.ReadAsStringAsync());
+
         var certInvalidInstall = await _client.PostAsJsonAsync(
             $"/api/hosts/{host.Id}/certbot/install",
             new InstallCertbotRequest("brew"));
@@ -189,6 +207,29 @@ public sealed class ApiIntegrationTests : IDisposable
         var fsDto = await fsRes.Content.ReadFromJsonAsync<ValidateLocalPathResponseDto>();
         Assert.NotNull(fsDto);
         Assert.True(fsDto.Exists && fsDto.IsDirectory);
+
+        // Live metrics & Project files validation checks
+        var missingHostMetrics = await _client.GetAsync("/api/hosts/9999/metrics");
+        Assert.Equal(HttpStatusCode.NotFound, missingHostMetrics.StatusCode);
+        Assert.Contains("HOST_NOT_FOUND", await missingHostMetrics.Content.ReadAsStringAsync());
+
+        var missingProjectFiles = await _client.GetAsync("/api/projects/9999/files");
+        Assert.Equal(HttpStatusCode.NotFound, missingProjectFiles.StatusCode);
+        Assert.Contains("PROJECT_NOT_FOUND", await missingProjectFiles.Content.ReadAsStringAsync());
+
+        var traversalList = await _client.GetAsync($"/api/projects/{project.Id}/files?path=..%2Fetc");
+        Assert.Equal(HttpStatusCode.BadRequest, traversalList.StatusCode);
+        Assert.Contains("PATH_TRAVERSAL_BLOCKED", await traversalList.Content.ReadAsStringAsync());
+
+        var invalidEntryName = await _client.PostAsJsonAsync(
+            $"/api/projects/{project.Id}/files/entry",
+            new CreateProjectFileEntryRequest(null, "a/b", false));
+        Assert.Equal(HttpStatusCode.BadRequest, invalidEntryName.StatusCode);
+        Assert.Contains("INVALID_FILE_NAME", await invalidEntryName.Content.ReadAsStringAsync());
+
+        var emptyDeletePath = await _client.DeleteAsync($"/api/projects/{project.Id}/files/entry?path=");
+        Assert.Equal(HttpStatusCode.BadRequest, emptyDeletePath.StatusCode);
+        Assert.Contains("INVALID_PATH", await emptyDeletePath.Content.ReadAsStringAsync());
 
         // 5. Delete project then host cleanly
         var delProj = await _client.DeleteAsync($"/api/projects/{project.Id}");

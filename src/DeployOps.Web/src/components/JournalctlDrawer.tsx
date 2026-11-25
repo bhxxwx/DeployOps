@@ -5,6 +5,7 @@ import { ensureHubStarted } from '../api/signalr';
 import { useAppStore } from '../stores/appStore';
 import { getJournalRowClasses, parseJournalLine, stripAnsi } from '../utils/logHighlight';
 import { CustomSelect } from './CustomSelect';
+import { ResizableRightDrawer } from './ResizableRightDrawer';
 
 export function JournalctlDrawer() {
   const { journalOpen, journalHostId, journalUnitName, closeJournal } = useAppStore();
@@ -117,9 +118,11 @@ export function JournalctlDrawer() {
   if (!journalOpen || !journalUnitName) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-end bg-black/50 backdrop-blur-xs">
-      <div className="w-full max-w-4xl h-full bg-white dark:bg-slate-900 border-l border-slate-200 dark:border-slate-800 flex flex-col shadow-2xl">
-        <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-200 dark:border-slate-800">
+    <ResizableRightDrawer
+      open={journalOpen && Boolean(journalUnitName)}
+      resetKey={`${journalHostId ?? ''}:${journalUnitName ?? ''}`}
+    >
+      <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-200 dark:border-slate-800">
           <div className="flex items-center gap-2.5 min-w-0">
             <FileText className="w-5 h-5 text-indigo-500 shrink-0" />
             <div className="min-w-0">
@@ -251,7 +254,6 @@ export function JournalctlDrawer() {
             )}
           </div>
         </div>
-      </div>
-    </div>
+    </ResizableRightDrawer>
   );
 }

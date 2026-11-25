@@ -4,12 +4,15 @@ import type {
   CertbotOverviewDto,
   ConfigureCertbotAutoRenewRequest,
   CreateNginxFileRequest,
+  CreateProjectFileEntryRequest,
   DeploymentRunDetailDto,
   DeploymentRunSummaryDto,
   ExcludeRuleDto,
   FileSystemBrowseResponseDto,
   HostDto,
+  HostLiveMetricsDto,
   HostProbeResultDto,
+  InstallCertbotCertificateRequest,
   InstallCertbotRequest,
   IssueCertbotCertificateRequest,
   JournalLogsResponseDto,
@@ -21,13 +24,19 @@ import type {
   NginxLogsResponseDto,
   NginxOverviewDto,
   NginxServiceActionRequest,
+  ProjectDirectoryListingDto,
   ProjectDto,
+  ProjectFileActionResultDto,
+  ProjectFileContentDto,
   RenameNginxFileRequest,
+  RenameProjectFileEntryRequest,
   RenewCertbotRequest,
   RestoreNginxBackupRequest,
   SaveHostRequest,
   SaveNginxFileRequest,
   SaveNginxFileResultDto,
+  SaveProjectFileRequest,
+  SaveProjectFileResultDto,
   SaveProjectRequest,
   StartDeployRequest,
   SyncDiffPreviewDto,
@@ -97,6 +106,7 @@ export const hostsApi = {
   update: (id: number, data: SaveHostRequest) => request<HostDto>(`/api/hosts/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
   remove: (id: number) => request<void>(`/api/hosts/${id}`, { method: 'DELETE' }),
   testConnection: (id: number) => request<HostProbeResultDto>(`/api/hosts/${id}/test`, { method: 'POST' }),
+  liveMetrics: (id: number) => request<HostLiveMetricsDto>(`/api/hosts/${id}/metrics`),
   trustFingerprint: (id: number, fingerprint: string) =>
     request<HostDto>(`/api/hosts/${id}/trust-fingerprint`, { method: 'POST', body: JSON.stringify({ fingerprint }) }),
 };
@@ -220,6 +230,15 @@ export const certbotApi = {
       method: 'POST',
       body: JSON.stringify(req),
     }),
+  installCertificate: (
+    hostId: number,
+    certName: string,
+    req: InstallCertbotCertificateRequest = { installer: 'nginx' }
+  ) =>
+    request<CertbotCommandResultDto>(
+      `/api/hosts/${hostId}/certbot/certificates/${encodeURIComponent(certName)}/install`,
+      { method: 'POST', body: JSON.stringify(req) }
+    ),
   deleteCertificate: (
     hostId: number,
     certName: string,
@@ -315,4 +334,73 @@ export const nginxApi = {
     request<NginxCommandResultDto>(`/api/hosts/${hostId}/nginx/install`, {
       method: 'POST',
     }),
+};
+
+export const projectFilesApi = {
+  list: (projectId: number, path?: string) =>
+    request<ProjectDirectoryListingDto>(
+      `/api/projects/${projectId}/files${path ? `?path=${encodeURIComponent(path)}` : ''}`
+    ),
+  readContent: (projectId: number, path: string) =>
+    request<ProjectFileContentDto>(`/api/projects/${projectId}/files/content?path=${encodeURIComponent(path)}`),
+  saveContent: (projectId: number, req: SaveProjectFileRequest) =>
+    request<SaveProjectFileResultDto>(`/api/projects/${projectId}/files/content`, {
+      method: 'PUT',
+      body: JSON.stringify(req),
+    }),
+  createEntry: (projectId: number, req: CreateProjectFileEntryRequest) =>
+    request<ProjectFileActionResultDto>(`/api/projects/${projectId}/files/entry`, {
+      method: 'POST',
+      body: JSON.stringify(req),
+    }),
+  renameEntry: (projectId: number, req: RenameProjectFileEntryRequest) =>
+    request<ProjectFileActionResultDto>(`/api/projects/${projectId}/files/rename`, {
+      method: 'POST',
+      body: JSON.stringify(req),
+    }),
+  deleteEntry: (projectId: number, path: string) =>
+    request<ProjectFileActionResultDto>(
+      `/api/projects/${projectId}/files/entry?path=${encodeURIComponent(path)}`,
+      { method: 'DELETE' }
+    ),
+  uploadFile: async (
+    projectId: number,
+    parentPath: string,
+    file: File,
+    overwrite = false
+  ): Promise<ProjectFileActionResultDto> => {
+    const form = new FormData();
+    form.append('parentPath', parentPath);
+    form.append('overwrite', String(overwrite));
+    form.append('file', file);
+
+    const res = await fetch(`/api/projects/${projectId}/files/upload`, {
+      method: 'POST',
+      body: form,
+    });
+
+    if (!res.ok) {
+      let body: { code?: string; message?: string; details?: Record<string, unknown> } = {};
+      try {
+        body = await res.json();
+      } catch {
+        body = { message: res.statusText };
+      }
+      throw new ApiError(
+        body.code ?? 'HTTP_ERROR',
+        body.message ?? `上传失败 (${res.status})`,
+        res.status,
+        body.details
+      );
+    }
+
+    return res.json() as Promise<ProjectFileActionResultDto>;
+  },
+  getDownloadUrl: (projectId: number, path?: string, archive = false) => {
+    const params = new URLSearchParams();
+    if (path) params.set('path', path);
+    if (archive) params.set('archive', 'true');
+    const qs = params.toString();
+    return `/api/projects/${projectId}/files/download${qs ? `?${qs}` : ''}`;
+  },
 };

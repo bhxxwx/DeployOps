@@ -1,0 +1,69 @@
+<Project>
+  <PropertyGroup>
+    <FrontendProjectDir Condition="'$(FrontendProjectDir)' == ''">$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)DeployOps.Web'))</FrontendProjectDir>
+    <FrontendDistDir Condition="'$(FrontendDistDir)' == ''">$(FrontendProjectDir)\dist</FrontendDistDir>
+    <ServerWwwRootDir Condition="'$(ServerWwwRootDir)' == ''">$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)DeployOps.Server\wwwroot'))</ServerWwwRootDir>
+    <_NpmExecutable Condition="'$(OS)' == 'Windows_NT'">npm.cmd</_NpmExecutable>
+    <_NpmExecutable Condition="'$(OS)' != 'Windows_NT'">npm</_NpmExecutable>
+  </PropertyGroup>
+
+  <!-- Only runs during Publish unless SkipFrontendBuild=true -->
+  <Target Name="BuildFrontendForPublish"
+          Condition="'$(SkipFrontendBuild)' != 'true' And Exists('$(FrontendProjectDir)\package.json')">
+    <Message Importance="High" Text="[FrontendPublish] Building React frontend in $(FrontendProjectDir)..." />
+
+    <Exec Condition="!Exists('$(FrontendProjectDir)\node_modules')"
+          Command="$(_NpmExecutable) install"
+          WorkingDirectory="$(FrontendProjectDir)" />
+
+    <Exec Command="$(_NpmExecutable) run build"
+          WorkingDirectory="$(FrontendProjectDir)" />
+
+    <!-- Keep src\DeployOps.Server\wwwroot in sync for local F5 / dev runs -->
+    <RemoveDir Directories="$(ServerWwwRootDir)" Condition="Exists('$(ServerWwwRootDir)')" />
+    <MakeDir Directories="$(ServerWwwRootDir)" />
+    <ItemGroup>
+      <_BuiltFrontendDistFiles Include="$(FrontendDistDir)\**\*" />
+    </ItemGroup>
+    <Copy SourceFiles="@(_BuiltFrontendDistFiles)"
+          DestinationFiles="@(_BuiltFrontendDistFiles->'$(ServerWwwRootDir)\%(RecursiveDir)%(Filename)%(Extension)')"
+          SkipUnchangedFiles="true" />
+  </Target>
+
+  <!-- Inject fresh frontend dist files into publish output & clean target PublishDir\wwwroot -->
+  <Target Name="IncludeFrontendInPublish"
+          AfterTargets="ComputeFilesToPublish"
+          DependsOnTargets="BuildFrontendForPublish"
+          Condition="Exists('$(FrontendDistDir)')">
+    <PropertyGroup>
+      <_NormalizedPublishDir Condition="'$(PublishDir)' != ''">$([MSBuild]::EnsureTrailingSlash('$(PublishDir)'))</_NormalizedPublishDir>
+    </PropertyGroup>
+
+    <!-- Clean only PublishDir\wwwroot so other files in PublishDir (e.g. DeployOps.exe / DeployOps.Server.exe) remain untouched -->
+    <RemoveDir Directories="$(_NormalizedPublishDir)wwwroot"
+               Condition="'$(_NormalizedPublishDir)' != '' And Exists('$(_NormalizedPublishDir)wwwroot')" />
+
+    <ItemGroup>
+      <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)"
+                             Condition="$([System.String]::Copy('%(ResolvedFileToPublish.RelativePath)').StartsWith('wwwroot\', System.StringComparison.OrdinalIgnoreCase)) Or $([System.String]::Copy('%(ResolvedFileToPublish.RelativePath)').StartsWith('wwwroot/', System.StringComparison.OrdinalIgnoreCase))" />
+      <_FrontendDistFilesForPublish Include="$(FrontendDistDir)\**\*" />
+      <ResolvedFileToPublish Include="@(_FrontendDistFilesForPublish)">
+        <RelativePath>wwwroot\%(_FrontendDistFilesForPublish.RecursiveDir)%(_FrontendDistFilesForPublish.Filename)%(_FrontendDistFilesForPublish.Extension)</RelativePath>
+        <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+        <ExcludeFromSingleFile>true</ExcludeFromSingleFile>
+      </ResolvedFileToPublish>
+    </ItemGroup>
+  </Target>
+
+  <!-- For WebSDK FileSystemPublish (Visual Studio FolderProfile on DeployOps.Server): clean PublishUrl\wwwroot before copying PubTmp\Out to PublishUrl -->
+  <Target Name="CleanFileSystemPublishUrlWwwRoot"
+          BeforeTargets="FileSystemPublish"
+          Condition="'$(PublishUrl)' != ''">
+    <PropertyGroup>
+      <_NormalizedPublishUrl>$([MSBuild]::EnsureTrailingSlash('$(PublishUrl)'))</_NormalizedPublishUrl>
+    </PropertyGroup>
+
+    <RemoveDir Directories="$(_NormalizedPublishUrl)wwwroot"
+               Condition="Exists('$(_NormalizedPublishUrl)wwwroot')" />
+  </Target>
+</Project>

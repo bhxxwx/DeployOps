@@ -1,8 +1,9 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useSearchParams } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   AlertTriangle,
+  ArrowRight,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -25,6 +26,7 @@ import {
   ShieldCheck,
   Terminal,
   Trash2,
+  Wrench,
   X,
   XCircle,
 } from 'lucide-react';
@@ -151,6 +153,7 @@ function getTimerBadge(state?: string | null, unitName?: string | null): { label
 }
 
 export function CertbotPage() {
+  const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const queryClient = useQueryClient();
 
@@ -185,7 +188,7 @@ export function CertbotPage() {
   // Issue / Edit modal state
   const [modalOpen, setModalOpen] = useState(false);
   const [editingCert, setEditingCert] = useState<CertbotCertificateDto | null>(null);
-  const [mode, setMode] = useState<'nginx' | 'webroot' | 'standalone'>('nginx');
+  const [mode, setMode] = useState<'nginx' | 'nginx-certonly' | 'webroot' | 'standalone'>('nginx');
   const [domains, setDomains] = useState<string[]>([]);
   const [domainInput, setDomainInput] = useState('');
   const [certName, setCertName] = useState('');
@@ -278,6 +281,27 @@ export function CertbotPage() {
     ).length;
   }, [overview?.certificates]);
 
+  const previewFinalDomains = useMemo(() => {
+    const pending = splitDomainInput(domainInput);
+    const mergedSet = new Set(domains.map((d) => d.toLowerCase()));
+    const result = [...domains];
+    for (const d of pending) {
+      if (!mergedSet.has(d)) {
+        mergedSet.add(d);
+        result.push(d);
+      }
+    }
+    return result;
+  }, [domains, domainInput]);
+
+  const missingNginxDomains = useMemo(() => {
+    if (mode !== 'nginx' || !overview?.nginxInstalled) {
+      return [];
+    }
+    const configured = new Set((overview.nginxServerNames ?? []).map((d) => d.toLowerCase()));
+    return previewFinalDomains.filter((d) => !configured.has(d.toLowerCase()));
+  }, [mode, overview?.nginxInstalled, overview?.nginxServerNames, previewFinalDomains]);
+
   const handleCopy = async (text: string) => {
     try {
       await navigator.clipboard.writeText(text);
@@ -347,15 +371,7 @@ export function CertbotPage() {
   };
 
   const handleSubmitModal = async () => {
-    const pending = splitDomainInput(domainInput);
-    const mergedSet = new Set(domains.map((d) => d.toLowerCase()));
-    const finalDomains = [...domains];
-    for (const d of pending) {
-      if (!mergedSet.has(d)) {
-        mergedSet.add(d);
-        finalDomains.push(d);
-      }
-    }
+    const finalDomains = previewFinalDomains;
 
     if (finalDomains.length === 0) {
       setModalError('请至少添加一个域名。');
@@ -389,13 +405,28 @@ export function CertbotPage() {
         forceRenewal,
       });
       applyCommandResult(res);
-      if (res.success) {
+      if (res.success || res.certificateSaved) {
         setModalOpen(false);
       } else {
-        setModalError('Certbot 命令返回失败，请关闭弹窗或查看下方执行输出排查原因。');
+        setModalError(res.hint || 'Certbot 命令返回失败，请关闭弹窗或查看下方执行输出排查原因。');
       }
     } catch (err) {
       setModalError(err instanceof Error ? err.message : '执行 Certbot 签发失败');
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleInstallCertificate = async (targetCertName: string) => {
+    setBusyAction(`install-cert:${targetCertName}`);
+    setPageError(null);
+    try {
+      const res = await certbotApi.installCertificate(selectedHostId, targetCertName, {
+        installer: 'nginx',
+      });
+      applyCommandResult(res);
+    } catch (err) {
+      setPageError(err instanceof Error ? err.message : '执行 Certbot 安装到 Nginx 失败');
     } finally {
       setBusyAction(null);
     }
@@ -936,6 +967,8 @@ export function CertbotPage() {
                 <div className="flex items-center gap-2 min-w-0">
                   {commandResult.success ? (
                     <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                  ) : commandResult.certificateSaved ? (
+                    <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
                   ) : (
                     <XCircle className="w-4 h-4 text-rose-400 shrink-0" />
                   )}
@@ -943,6 +976,11 @@ export function CertbotPage() {
                   <span className="text-xs font-mono text-slate-300 truncate" title={commandResult.commandSummary}>
                     $ {commandResult.commandSummary}
                   </span>
+                  {!commandResult.success && commandResult.certificateSaved && (
+                    <span className="px-2 py-0.5 text-[10px] font-medium rounded-full border border-amber-500/40 bg-amber-500/15 text-amber-300 shrink-0">
+                      证书已保存，Nginx 安装未完成
+                    </span>
+                  )}
                 </div>
                 <div className="flex items-center gap-1.5 shrink-0">
                   <button
@@ -963,6 +1001,47 @@ export function CertbotPage() {
                   </button>
                 </div>
               </div>
+
+              {commandResult.hint && (
+                <div
+                  className={`px-4 py-3 border-b text-xs flex flex-wrap items-center justify-between gap-3 ${
+                    commandResult.certificateSaved
+                      ? 'bg-amber-500/10 border-amber-500/30 text-amber-200'
+                      : 'bg-rose-500/10 border-rose-500/30 text-rose-200'
+                  }`}
+                >
+                  <div className="flex items-start gap-2 min-w-0 flex-1">
+                    <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                    <span className="leading-relaxed">{commandResult.hint}</span>
+                  </div>
+                  {commandResult.suggestedInstallCertName && (
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => navigate(`/nginx?hostId=${selectedHostId}`)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-lg border border-slate-600 bg-slate-900 text-slate-200 hover:bg-slate-800"
+                      >
+                        前往 Nginx 管理
+                        <ArrowRight className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={Boolean(busyAction)}
+                        onClick={() => void handleInstallCertificate(commandResult.suggestedInstallCertName!)}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg bg-indigo-600 text-white hover:bg-indigo-500 disabled:opacity-50"
+                      >
+                        {busyAction === `install-cert:${commandResult.suggestedInstallCertName}` ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <Wrench className="w-3.5 h-3.5" />
+                        )}
+                        安装到 Nginx (certbot install)
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+
               <pre className="p-4 text-xs font-mono leading-relaxed whitespace-pre-wrap max-h-72 overflow-y-auto text-slate-200">
                 {commandResult.output}
               </pre>
@@ -989,14 +1068,14 @@ export function CertbotPage() {
               </div>
             ) : (
               <div className="overflow-x-auto">
-                <table className="w-full min-w-[880px] table-fixed text-sm">
+                <table className="w-full min-w-[1000px] table-fixed text-sm">
                   <thead>
                     <tr className="text-left text-xs text-slate-500 bg-slate-50/70 dark:bg-slate-950/50 border-b border-slate-200 dark:border-slate-800">
-                      <th className="py-3 px-4 w-56">证书名称 (cert-name)</th>
-                      <th className="py-3 px-3">覆盖域名 (Domains)</th>
+                      <th className="py-3 px-4">证书名称 (cert-name)</th>
+                      <th className="py-3 px-3 w-[180px]">覆盖域名 (Domains)</th>
                       <th className="py-3 px-3 w-44">到期时间 / 剩余天数</th>
                       <th className="py-3 px-3 w-44">证书文件路径</th>
-                      <th className="py-3 px-4 w-60 text-right">操作</th>
+                      <th className="py-3 px-4 w-[332px] text-left">操作</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70">
@@ -1091,16 +1170,16 @@ export function CertbotPage() {
                             </div>
                           </td>
 
-                          <td className="py-3.5 px-4 text-right">
-                            <div className="inline-flex items-center justify-end gap-1.5">
+                          <td className="py-3.5 px-4 text-left">
+                            <div className="inline-flex items-center justify-start gap-1.5 whitespace-nowrap">
                               <button
                                 type="button"
                                 disabled={Boolean(busyAction)}
                                 onClick={() => openEditModal(cert)}
-                                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-lg border border-indigo-500/40 bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 hover:bg-indigo-500/20 disabled:opacity-40"
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-lg border border-indigo-500/40 bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 hover:bg-indigo-500/20 disabled:opacity-40 whitespace-nowrap shrink-0"
                                 title="新增或移除该证书包含的域名并重新签发"
                               >
-                                <Pencil className="w-3.5 h-3.5" />
+                                <Pencil className="w-3.5 h-3.5 shrink-0" />
                                 编辑域名
                               </button>
 
@@ -1108,14 +1187,31 @@ export function CertbotPage() {
                                 type="button"
                                 disabled={Boolean(busyAction)}
                                 onClick={() => void handleRenew(false, cert.certName)}
-                                className="inline-flex items-center gap-1 px-2 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40"
+                                className="inline-flex items-center gap-1 px-2 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40 whitespace-nowrap shrink-0"
                                 title="续期此证书"
                               >
                                 <RefreshCw
-                                  className={`w-3.5 h-3.5 ${busyAction === `renew:${cert.certName}` ? 'animate-spin' : ''}`}
+                                  className={`w-3.5 h-3.5 shrink-0 ${busyAction === `renew:${cert.certName}` ? 'animate-spin' : ''}`}
                                 />
                                 续期
                               </button>
+
+                              {overview.nginxInstalled && (
+                                <button
+                                  type="button"
+                                  disabled={Boolean(busyAction)}
+                                  onClick={() => void handleInstallCertificate(cert.certName)}
+                                  className="inline-flex items-center gap-1 px-2 py-1.5 text-xs rounded-lg border border-sky-500/30 bg-sky-500/10 text-sky-600 dark:text-sky-400 hover:bg-sky-500/20 disabled:opacity-40 whitespace-nowrap shrink-0"
+                                  title="使用 certbot install --installer nginx 将此证书安装到 Nginx 配置（不重新签发）"
+                                >
+                                  {busyAction === `install-cert:${cert.certName}` ? (
+                                    <Loader2 className="w-3.5 h-3.5 shrink-0 animate-spin" />
+                                  ) : (
+                                    <Wrench className="w-3.5 h-3.5 shrink-0" />
+                                  )}
+                                  安装
+                                </button>
+                              )}
 
                               <button
                                 type="button"
@@ -1124,10 +1220,10 @@ export function CertbotPage() {
                                   setRevokeBeforeDelete(false);
                                   setDeleteTarget(cert);
                                 }}
-                                className="inline-flex items-center gap-1 px-2 py-1.5 text-xs rounded-lg border border-rose-500/30 bg-rose-500/10 text-rose-600 dark:text-rose-400 hover:bg-rose-500/20 disabled:opacity-40"
+                                className="inline-flex items-center gap-1 px-2 py-1.5 text-xs rounded-lg border border-rose-500/30 bg-rose-500/10 text-rose-600 dark:text-rose-400 hover:bg-rose-500/20 disabled:opacity-40 whitespace-nowrap shrink-0"
                                 title="删除此证书"
                               >
-                                <Trash2 className="w-3.5 h-3.5" />
+                                <Trash2 className="w-3.5 h-3.5 shrink-0" />
                                 删除
                               </button>
                             </div>
@@ -1178,9 +1274,10 @@ export function CertbotPage() {
               {/* Mode Selector */}
               <div className="space-y-1.5">
                 <label className="block text-xs font-medium text-slate-500">签发方式</label>
-                <div className="grid grid-cols-3 gap-2">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   {[
-                    { value: 'nginx' as const, title: 'Nginx (--nginx)', desc: '自动识别并配置 Nginx HTTPS' },
+                    { value: 'nginx' as const, title: 'Nginx 自动配置 (--nginx)', desc: '签发证书并自动写入 Nginx server 块' },
+                    { value: 'nginx-certonly' as const, title: 'Nginx 仅签发 (certonly --nginx)', desc: '利用 Nginx 验证签发，不改写 Nginx 配置' },
                     { value: 'webroot' as const, title: 'Webroot (certonly)', desc: '仅签发证书，使用网站根目录验证' },
                     { value: 'standalone' as const, title: 'Standalone (certonly)', desc: '临时监听 80 端口验证签发' },
                   ].map((opt) => (
@@ -1253,8 +1350,48 @@ export function CertbotPage() {
                   <div className="text-xs text-slate-400">尚未添加域名</div>
                 )}
 
+                {/* Pre-flight check for domains missing in Nginx server_name */}
+                {missingNginxDomains.length > 0 && (
+                  <div className="p-3 rounded-lg border border-amber-500/30 bg-amber-500/10 text-xs text-amber-700 dark:text-amber-300 space-y-2">
+                    <div className="flex items-start gap-2">
+                      <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-500" />
+                      <div className="space-y-1">
+                        <div className="font-medium">
+                          以下域名尚未在当前启用的 Nginx 配置中找到对应的 <code className="font-mono">server_name</code>：
+                        </div>
+                        <div className="font-mono text-[11px] break-all">
+                          {missingNginxDomains.join(', ')}
+                        </div>
+                        <p className="text-[11px] opacity-90">
+                          「Nginx 自动配置 (--nginx)」在签发后需要匹配每个域名的 server 块写入 HTTPS 配置，否则会导致安装阶段报错（证书本身仍会保存）。建议先在 Nginx 中添加 server 块，或改用「Nginx 仅签发 (certonly --nginx)」模式。
+                        </p>
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2 pl-6">
+                      <button
+                        type="button"
+                        onClick={() => setMode('nginx-certonly')}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium rounded-md bg-amber-600 text-white hover:bg-amber-500"
+                      >
+                        切换为「Nginx 仅签发」
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setModalOpen(false);
+                          navigate(`/nginx?hostId=${selectedHostId}`);
+                        }}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium rounded-md border border-amber-500/40 bg-white/70 dark:bg-slate-900/70 hover:bg-white dark:hover:bg-slate-900"
+                      >
+                        前往 Nginx 管理
+                        <ArrowRight className="w-3 h-3" />
+                      </button>
+                    </div>
+                  </div>
+                )}
+
                 {/* Nginx server_name quick suggestions */}
-                {mode === 'nginx' && (overview?.nginxServerNames.length ?? 0) > 0 && (
+                {(mode === 'nginx' || mode === 'nginx-certonly') && (overview?.nginxServerNames.length ?? 0) > 0 && (
                   <div className="p-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/50 space-y-2">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="text-[11px] font-medium text-slate-500">

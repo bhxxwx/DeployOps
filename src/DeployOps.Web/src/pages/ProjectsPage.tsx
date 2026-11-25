@@ -4,6 +4,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import {
   ArrowRight,
   FolderGit2,
+  FolderOpen,
   GitCompare,
   Pencil,
   Plus,
@@ -218,6 +219,14 @@ export function ProjectsPage() {
                 </Link>
 
                 <div className="flex items-center gap-2">
+                  <Link
+                    to={`/projects/${p.id}/files`}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
+                    title="管理远端项目文件"
+                  >
+                    <FolderOpen className="w-3.5 h-3.5 text-amber-500" />
+                    文件管理
+                  </Link>
                   <button
                     type="button"
                     onClick={() => void openDiff(p, false)}

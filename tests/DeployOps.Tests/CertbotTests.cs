@@ -367,4 +367,83 @@ public sealed class CertbotTests
         Assert.Contains("rm -f /etc/letsencrypt/renewal-hooks/deploy/99-deployops-hook.sh", removeHookScript);
         Assert.DoesNotContain("--dry-run", removeHookScript);
     }
+
+    [Fact]
+    public void BuildIssueCommand_Supports_NginxCertonly_And_Rejects_Invalid_Mode()
+    {
+        var cmd = CertbotServiceManager.BuildIssueCommand(
+            "nginx-certonly",
+            ["wxujs.top", "embeddedlab.wxujs.top"],
+            "wxujs.top",
+            "ops@wxujs.top",
+            null,
+            staging: false,
+            expandExisting: true,
+            forceRenewal: false);
+
+        Assert.Equal(
+            "certbot certonly --nginx --non-interactive --agree-tos --email 'ops@wxujs.top' --cert-name 'wxujs.top' --expand -d 'wxujs.top' -d 'embeddedlab.wxujs.top'",
+            cmd);
+
+        Assert.Throws<DeployOpsException>(() => CertbotServiceManager.NormalizeMode("apache"));
+    }
+
+    [Fact]
+    public void BuildInstallCertificateCommand_Constructs_Safe_Command_And_Validates_Installer()
+    {
+        var cmd = CertbotServiceManager.BuildInstallCertificateCommand("wxujs.top", "nginx");
+        Assert.Equal("certbot install --non-interactive --installer nginx --cert-name 'wxujs.top'", cmd);
+
+        Assert.Throws<DeployOpsException>(() => CertbotServiceManager.NormalizeInstaller("apache"));
+    }
+
+    [Fact]
+    public void AnalyzeIssueOrInstallOutput_Detects_Partial_Success_And_Normal_Failures()
+    {
+        const string partialOutput = """
+            Renewing an existing certificate for wxujs.top and 10 more
+
+            Successfully received certificate.
+            Certificate is saved at: /etc/letsencrypt/live/wxujs.top/fullchain.pem
+            Key is saved at:         /etc/letsencrypt/live/wxujs.top/privkey.pem
+            This certificate expires on 2027-02-23.
+
+            Deploying certificate
+            Successfully deployed certificate for wxujs.top to /etc/nginx/conf.d/wxujs.conf
+            Could not install certificate
+            NEXT STEPS:
+            - The certificate was saved, but could not be installed (installer: nginx). After fixing the error shown below, try installing it again by running:
+              certbot install --cert-name wxujs.top
+
+            Could not automatically find a matching server block for embeddedlab.wxujs.top. Set the `server_name` directive to use the Nginx installer.
+            """;
+
+        var partial = CertbotServiceManager.AnalyzeIssueOrInstallOutput(partialOutput, "fallback.top");
+        Assert.True(partial.CertificateSaved);
+        Assert.Equal("wxujs.top", partial.SuggestedInstallCertName);
+        Assert.NotNull(partial.Hint);
+        Assert.Contains("embeddedlab.wxujs.top", partial.Hint);
+        Assert.DoesNotContain("embeddedlab.wxujs.top.", partial.Hint);
+        Assert.Contains("请勿重复签发", partial.Hint);
+
+        const string challengeFailure = """
+            Certbot failed to authenticate some domains (authenticator: nginx).
+            Domain: bad.wxujs.top
+            Type: unauthorized
+            """;
+        var normalFail = CertbotServiceManager.AnalyzeIssueOrInstallOutput(challengeFailure, "bad.wxujs.top");
+        Assert.False(normalFail.CertificateSaved);
+        Assert.Null(normalFail.SuggestedInstallCertName);
+        Assert.Null(normalFail.Hint);
+
+        const string installOnlyMissing = """
+            Could not automatically find a matching server block for embeddedlab.wxujs.top. Set the `server_name` directive to use the Nginx installer.
+            """;
+        var installFail = CertbotServiceManager.AnalyzeIssueOrInstallOutput(installOnlyMissing, "wxujs.top", isInstallOnly: true);
+        Assert.False(installFail.CertificateSaved);
+        Assert.Equal("wxujs.top", installFail.SuggestedInstallCertName);
+        Assert.NotNull(installFail.Hint);
+        Assert.Contains("embeddedlab.wxujs.top", installFail.Hint);
+        Assert.DoesNotContain("embeddedlab.wxujs.top.", installFail.Hint);
+    }
 }

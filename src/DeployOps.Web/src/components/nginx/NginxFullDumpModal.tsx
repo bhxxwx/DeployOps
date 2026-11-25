@@ -109,7 +109,7 @@ export function NginxFullDumpModal({ open, hostId, onClose }: NginxFullDumpModal
           </div>
         )}
 
-        <div className="flex-1 min-h-0">
+        <div className="flex-1 min-h-0 overflow-hidden rounded-b-xl bg-white dark:bg-[#0b1120]">
           {loading ? (
             <div className="h-full flex items-center justify-center text-sm text-slate-400 gap-2">
               <Loader2 className="w-4 h-4 animate-spin" /> 正在远端执行 nginx -T...

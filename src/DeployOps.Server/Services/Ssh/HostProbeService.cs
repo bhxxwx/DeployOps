@@ -9,6 +9,7 @@ namespace DeployOps.Server.Services.Ssh;
 public interface IHostProbeService
 {
     Task<HostProbeResultDto> ProbeHostAsync(int hostId, CancellationToken ct = default);
+    Task<HostLiveMetricsDto> GetLiveMetricsAsync(int hostId, CancellationToken ct = default);
 }
 
 public sealed class HostProbeService(
@@ -28,6 +29,19 @@ public sealed class HostProbeService(
         (command -v dotnet >/dev/null 2>&1 && dotnet --list-runtimes 2>/dev/null) || true
         echo "__DOTNET_END__"
         echo "__TOOLS__=$(command -v python3 >/dev/null 2>&1 && echo 1 || echo 0),$(command -v tar >/dev/null 2>&1 && echo 1 || echo 0),$(command -v systemctl >/dev/null 2>&1 && echo 1 || echo 0),$(command -v tmux >/dev/null 2>&1 && echo 1 || echo 0),$(command -v curl >/dev/null 2>&1 && echo 1 || echo 0)"
+        """;
+
+    private const string LiveMetricsScript = """
+        S1=$(head -n 1 /proc/stat 2>/dev/null || true)
+        (sleep 0.2 2>/dev/null || sleep 1)
+        S2=$(head -n 1 /proc/stat 2>/dev/null || true)
+        echo "__STAT1__=$S1"
+        echo "__STAT2__=$S2"
+        echo "__CORES__=$(nproc 2>/dev/null || grep -c '^processor' /proc/cpuinfo 2>/dev/null || echo 0)"
+        echo "__LOAD__=$(cut -d' ' -f1-3 /proc/loadavg 2>/dev/null || echo '')"
+        echo "__MEMINFO_START__"
+        grep -E '^(MemTotal|MemFree|MemAvailable|Buffers|Cached|SwapTotal|SwapFree):' /proc/meminfo 2>/dev/null || true
+        echo "__MEMINFO_END__"
         """;
 
     public async Task<HostProbeResultDto> ProbeHostAsync(int hostId, CancellationToken ct = default)
@@ -149,6 +163,202 @@ public sealed class HostProbeService(
             hostId, host.Name, osPretty, sshConnected, sftpConnected, sudoReady);
 
         return probeDto;
+    }
+
+    public async Task<HostLiveMetricsDto> GetLiveMetricsAsync(int hostId, CancellationToken ct = default)
+    {
+        var host = await db.Hosts.FindAsync([hostId], ct)
+            ?? throw new DeployOpsException("HOST_NOT_FOUND", $"找不到服务器 #{hostId}。", 404);
+
+        var scrubber = new SecretScrubber();
+        using var session = sessionFactory.CreateSession(host, scrubber, TimeSpan.FromSeconds(10));
+
+        try
+        {
+            using var ssh = await session.ConnectSshAsync(ct);
+            var result = await executor.ExecuteAsync(
+                ssh,
+                host,
+                LiveMetricsScript,
+                requiresSudo: false,
+                scrubber,
+                commandTimeout: TimeSpan.FromSeconds(10),
+                ct: ct);
+
+            if (result.ExitCode != 0)
+            {
+                var err = string.IsNullOrWhiteSpace(result.StandardError)
+                    ? $"退出码: {result.ExitCode}"
+                    : result.StandardError.Trim();
+                throw new DeployOpsException("HOST_METRICS_FAILED", $"采集服务器 [{host.Name}] 实时资源指标失败: {err}", 502);
+            }
+
+            return ParseLiveMetricsOutput(hostId, result.StandardOutput, DateTimeOffset.UtcNow);
+        }
+        catch (HostKeyMismatchException)
+        {
+            throw;
+        }
+        catch (DeployOpsException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            var scrubbed = scrubber.Scrub(ex.Message);
+            logger.LogWarning("采集服务器实时指标失败 | HostId={HostId} Host={HostName} Error={Error}", hostId, host.Name, scrubbed);
+            throw new DeployOpsException("HOST_METRICS_FAILED", $"采集服务器 [{host.Name}] 实时资源指标失败: {scrubbed}", 502);
+        }
+    }
+
+    internal static HostLiveMetricsDto ParseLiveMetricsOutput(int hostId, string output, DateTimeOffset collectedAt)
+    {
+        string stat1 = string.Empty;
+        string stat2 = string.Empty;
+        int? cpuCores = null;
+        string? loadAvg = null;
+        var memValuesKb = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
+
+        var inMeminfo = false;
+        foreach (var rawLine in output.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n'))
+        {
+            var line = rawLine.Trim();
+            if (string.IsNullOrEmpty(line)) continue;
+
+            if (line == "__MEMINFO_START__") { inMeminfo = true; continue; }
+            if (line == "__MEMINFO_END__") { inMeminfo = false; continue; }
+
+            if (inMeminfo)
+            {
+                var colonIdx = line.IndexOf(':');
+                if (colonIdx > 0)
+                {
+                    var key = line[..colonIdx].Trim();
+                    var rest = line[(colonIdx + 1)..].Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                    if (rest.Length > 0 && long.TryParse(rest[0], out var kb))
+                    {
+                        memValuesKb[key] = kb;
+                    }
+                }
+                continue;
+            }
+
+            if (line.StartsWith("__STAT1__=", StringComparison.Ordinal))
+                stat1 = line["__STAT1__=".Length..].Trim();
+            else if (line.StartsWith("__STAT2__=", StringComparison.Ordinal))
+                stat2 = line["__STAT2__=".Length..].Trim();
+            else if (line.StartsWith("__CORES__=", StringComparison.Ordinal) &&
+                     int.TryParse(line["__CORES__=".Length..].Trim(), out var parsedCores) &&
+                     parsedCores > 0)
+                cpuCores = parsedCores;
+            else if (line.StartsWith("__LOAD__=", StringComparison.Ordinal))
+            {
+                var l = line["__LOAD__=".Length..].Trim();
+                loadAvg = string.IsNullOrEmpty(l) ? null : l;
+            }
+        }
+
+        double? cpuUsagePercent = null;
+        if (TryParseProcStatCpuLine(stat1, out var total1, out var idle1) &&
+            TryParseProcStatCpuLine(stat2, out var total2, out var idle2))
+        {
+            var deltaTotal = total2 - total1;
+            var deltaIdle = idle2 - idle1;
+            if (deltaTotal > 0)
+            {
+                var pct = (double)(deltaTotal - deltaIdle) / deltaTotal * 100.0;
+                cpuUsagePercent = Math.Round(Math.Clamp(pct, 0.0, 100.0), 1);
+            }
+        }
+
+        long? memTotalBytes = null;
+        long? memUsedBytes = null;
+        long? memAvailBytes = null;
+        double? memUsagePercent = null;
+
+        if (memValuesKb.TryGetValue("MemTotal", out var memTotalKb) && memTotalKb > 0)
+        {
+            long memAvailKb;
+            if (memValuesKb.TryGetValue("MemAvailable", out var availKb))
+            {
+                memAvailKb = Math.Clamp(availKb, 0, memTotalKb);
+            }
+            else
+            {
+                var memFreeKb = memValuesKb.GetValueOrDefault("MemFree", 0);
+                var buffersKb = memValuesKb.GetValueOrDefault("Buffers", 0);
+                var cachedKb = memValuesKb.GetValueOrDefault("Cached", 0);
+                memAvailKb = Math.Clamp(memFreeKb + buffersKb + cachedKb, 0, memTotalKb);
+            }
+
+            memTotalBytes = memTotalKb * 1024L;
+            memAvailBytes = memAvailKb * 1024L;
+            memUsedBytes = Math.Max(0L, memTotalBytes.Value - memAvailBytes.Value);
+            memUsagePercent = Math.Round(Math.Clamp((double)memUsedBytes.Value / memTotalBytes.Value * 100.0, 0.0, 100.0), 1);
+        }
+
+        long? swapTotalBytes = null;
+        long? swapUsedBytes = null;
+        double? swapUsagePercent = null;
+
+        if (memValuesKb.TryGetValue("SwapTotal", out var swapTotalKb))
+        {
+            swapTotalBytes = Math.Max(0L, swapTotalKb) * 1024L;
+            if (swapTotalBytes.Value > 0)
+            {
+                var swapFreeKb = Math.Clamp(memValuesKb.GetValueOrDefault("SwapFree", 0), 0, swapTotalKb);
+                swapUsedBytes = Math.Max(0L, (swapTotalKb - swapFreeKb) * 1024L);
+                swapUsagePercent = Math.Round(Math.Clamp((double)swapUsedBytes.Value / swapTotalBytes.Value * 100.0, 0.0, 100.0), 1);
+            }
+            else
+            {
+                swapUsedBytes = 0L;
+                swapUsagePercent = 0.0;
+            }
+        }
+
+        return new HostLiveMetricsDto(
+            hostId,
+            cpuUsagePercent,
+            cpuCores,
+            loadAvg,
+            memTotalBytes,
+            memUsedBytes,
+            memAvailBytes,
+            memUsagePercent,
+            swapTotalBytes,
+            swapUsedBytes,
+            swapUsagePercent,
+            collectedAt);
+    }
+
+    private static bool TryParseProcStatCpuLine(string line, out long total, out long idleTotal)
+    {
+        total = 0;
+        idleTotal = 0;
+        if (string.IsNullOrWhiteSpace(line)) return false;
+
+        var parts = line.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        if (parts.Length < 5 || !parts[0].StartsWith("cpu", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        var count = Math.Min(parts.Length - 1, 8);
+        var values = new long[count];
+        for (var i = 0; i < count; i++)
+        {
+            if (!long.TryParse(parts[i + 1], out values[i]))
+            {
+                return false;
+            }
+            total += values[i];
+        }
+
+        var idle = values[3];
+        var iowait = count > 4 ? values[4] : 0;
+        idleTotal = idle + iowait;
+        return total > 0;
     }
 
     internal static void ParseProbeOutput(

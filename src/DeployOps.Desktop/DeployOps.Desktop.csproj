@@ -24,4 +24,6 @@
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4314.35" />
   </ItemGroup>
 
+  <Import Project="..\FrontendPublish.targets" />
+
 </Project>

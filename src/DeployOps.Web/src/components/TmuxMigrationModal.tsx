@@ -364,7 +364,7 @@ export function TmuxMigrationModal({ open, hostId, onMigrated, onClose }: TmuxMi
                     {syncing ? '正在同步...' : '根据上方字段刷新文本'}
                   </button>
                 </div>
-                <div className="h-[360px] rounded-xl overflow-hidden border border-slate-300 dark:border-slate-700">
+                <div className="h-[360px] rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0b1120]">
                   <SystemdCodeEditor value={rawContent} onChange={setRawContent} />
                 </div>
               </div>

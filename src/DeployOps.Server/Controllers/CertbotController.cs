@@ -18,6 +18,14 @@ public sealed class CertbotController(ICertbotServiceManager manager) : Controll
         CancellationToken ct)
         => Ok(await manager.IssueOrUpdateCertificateAsync(hostId, req, ct));
 
+    [HttpPost("api/hosts/{hostId:int}/certbot/certificates/{certName}/install")]
+    public async Task<ActionResult<CertbotCommandResultDto>> InstallCertificate(
+        int hostId,
+        string certName,
+        [FromBody] InstallCertbotCertificateRequest? req,
+        CancellationToken ct)
+        => Ok(await manager.InstallCertificateAsync(hostId, certName, req ?? new InstallCertbotCertificateRequest(), ct));
+
     [HttpDelete("api/hosts/{hostId:int}/certbot/certificates/{certName}")]
     public async Task<ActionResult<CertbotCommandResultDto>> Delete(
         int hostId,

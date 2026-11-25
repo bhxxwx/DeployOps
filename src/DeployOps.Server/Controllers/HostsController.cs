@@ -128,6 +128,10 @@ public sealed class HostsController(
         return Ok(result);
     }
 
+    [HttpGet("{id:int}/metrics")]
+    public async Task<ActionResult<HostLiveMetricsDto>> GetLiveMetrics(int id, CancellationToken ct)
+        => Ok(await probeService.GetLiveMetricsAsync(id, ct));
+
     [HttpPost("{id:int}/trust-fingerprint")]
     public async Task<ActionResult<HostDto>> TrustFingerprint(int id, [FromBody] TrustFingerprintRequest req, CancellationToken ct)
     {

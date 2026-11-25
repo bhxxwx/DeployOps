@@ -35,7 +35,7 @@ if errorlevel 1 (
 
 echo [4/5] Publishing WPF + WebView2 desktop shell (DeployOps.exe)...
 if exist "%PUBLISH_DIR%" rmdir /s /q "%PUBLISH_DIR%"
-dotnet publish src\DeployOps.Desktop\DeployOps.Desktop.csproj -c Release -o "%PUBLISH_DIR%"
+dotnet publish src\DeployOps.Desktop\DeployOps.Desktop.csproj -c Release -o "%PUBLISH_DIR%" -p:SkipFrontendBuild=true
 if errorlevel 1 (
     popd
     echo [ERROR] dotnet publish failed.

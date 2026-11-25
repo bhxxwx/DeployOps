@@ -5,6 +5,7 @@ import { DashboardPage } from './pages/DashboardPage';
 import { HostsPage } from './pages/HostsPage';
 import { ProjectsPage } from './pages/ProjectsPage';
 import { ProjectDetailPage } from './pages/ProjectDetailPage';
+import { ProjectFilesPage } from './pages/ProjectFilesPage';
 import { ServicesPage } from './pages/ServicesPage';
 import { NginxPage } from './pages/NginxPage';
 import { CertbotPage } from './pages/CertbotPage';
@@ -28,6 +29,7 @@ export function App() {
             <Route path="/hosts" element={<HostsPage />} />
             <Route path="/projects" element={<ProjectsPage />} />
             <Route path="/projects/:id" element={<ProjectDetailPage />} />
+            <Route path="/projects/:id/files" element={<ProjectFilesPage />} />
             <Route path="/services" element={<ServicesPage />} />
             <Route path="/nginx" element={<NginxPage />} />
             <Route path="/certbot" element={<CertbotPage />} />

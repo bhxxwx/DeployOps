@@ -1,6 +1,12 @@
 import { useEffect, useRef } from 'react';
 import Editor, { type BeforeMount, type OnMount } from '@monaco-editor/react';
 import { useAppStore } from '../stores/appStore';
+import {
+  BASE_MONACO_OPTIONS,
+  getDeployOpsEditorTheme,
+  MonacoLoadingFallback,
+  registerDeployOpsThemes,
+} from './monacoTheme';
 
 interface NginxCodeEditorProps {
   value: string;
@@ -8,12 +14,15 @@ interface NginxCodeEditorProps {
   height?: string;
   className?: string;
   readOnly?: boolean;
+  wordWrap?: 'on' | 'off';
   onSave?: () => void;
+  onCursorChange?: (pos: { lineNumber: number; column: number }) => void;
   errorLine?: number | null;
   jumpTrigger?: number;
 }
 
 const registerNginxLanguage: BeforeMount = (monaco) => {
+  registerDeployOpsThemes(monaco);
   if (monaco.languages.getLanguages().some((lang: { id: string }) => lang.id === 'nginx')) {
     return;
   }
@@ -215,7 +224,9 @@ export function NginxCodeEditor({
   height = '100%',
   className,
   readOnly = false,
+  wordWrap = 'off',
   onSave,
+  onCursorChange,
   errorLine = null,
   jumpTrigger = 0,
 }: NginxCodeEditorProps) {
@@ -224,10 +235,22 @@ export function NginxCodeEditor({
   const monacoRef = useRef<MonacoApi | null>(null);
   const decorationIdsRef = useRef<string[]>([]);
   const onSaveRef = useRef<(() => void) | undefined>(onSave);
+  const onCursorChangeRef = useRef<((pos: { lineNumber: number; column: number }) => void) | undefined>(onCursorChange);
+  const cursorDisposableRef = useRef<{ dispose: () => void } | null>(null);
 
   useEffect(() => {
     onSaveRef.current = onSave;
   }, [onSave]);
+
+  useEffect(() => {
+    onCursorChangeRef.current = onCursorChange;
+  }, [onCursorChange]);
+
+  useEffect(() => {
+    return () => {
+      cursorDisposableRef.current?.dispose();
+    };
+  }, []);
 
   const handleMount: OnMount = (editor, monaco) => {
     editorRef.current = editor;
@@ -236,6 +259,19 @@ export function NginxCodeEditor({
     editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => {
       onSaveRef.current?.();
     });
+
+    cursorDisposableRef.current?.dispose();
+    cursorDisposableRef.current = editor.onDidChangeCursorPosition((e) => {
+      onCursorChangeRef.current?.({
+        lineNumber: e.position.lineNumber,
+        column: e.position.column,
+      });
+    });
+
+    const pos = editor.getPosition();
+    if (pos) {
+      onCursorChangeRef.current?.({ lineNumber: pos.lineNumber, column: pos.column });
+    }
   };
 
   useEffect(() => {
@@ -266,21 +302,18 @@ export function NginxCodeEditor({
       height={height}
       className={className}
       language="nginx"
-      theme={theme === 'dark' ? 'vs-dark' : 'light'}
+      theme={getDeployOpsEditorTheme(theme)}
       beforeMount={registerNginxLanguage}
+      loading={<MonacoLoadingFallback />}
       onMount={handleMount}
       value={value}
       onChange={(val) => onChange?.(val ?? '')}
       options={{
+        ...BASE_MONACO_OPTIONS,
         readOnly,
-        minimap: { enabled: false },
-        fontSize: 13,
-        scrollBeyondLastLine: false,
-        automaticLayout: true,
         tabSize: 4,
         insertSpaces: true,
-        renderLineHighlight: 'line',
-        wordWrap: 'off',
+        wordWrap,
         glyphMargin: Boolean(errorLine),
       }}
     />

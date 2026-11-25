@@ -28,7 +28,7 @@
 }
 
 .nginx-error-line {
-  background-color: rgba(244, 63, 94, 0.18) !important;
+  background-color: rgba(244, 63, 94, 0.16) !important;
   border-left: 3px solid rgb(244, 63, 94);
 }
 
@@ -37,4 +37,18 @@
   width: 4px !important;
   margin-left: 4px;
   border-radius: 2px;
+}
+
+.monaco-editor .find-widget {
+  border-radius: 8px;
+  box-shadow: 0 10px 25px -5px rgba(2, 6, 23, 0.35);
+}
+
+.monaco-editor .suggest-widget,
+.monaco-editor .monaco-hover {
+  border-radius: 8px;
+}
+
+.monaco-editor .find-widget .monaco-inputbox {
+  border-radius: 6px;
 }

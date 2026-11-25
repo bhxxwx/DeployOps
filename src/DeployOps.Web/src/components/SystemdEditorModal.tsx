@@ -659,7 +659,7 @@ export function SystemdEditorModal({
               </div>
             </div>
           ) : (
-            <div className="h-[420px] rounded-xl overflow-hidden border border-slate-300 dark:border-slate-700">
+            <div className="h-[420px] rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0b1120]">
               <SystemdCodeEditor value={rawContent} onChange={setRawContent} />
             </div>
           )}

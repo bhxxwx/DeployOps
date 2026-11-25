@@ -1,5 +1,11 @@
 import Editor, { type BeforeMount } from '@monaco-editor/react';
 import { useAppStore } from '../stores/appStore';
+import {
+  BASE_MONACO_OPTIONS,
+  getDeployOpsEditorTheme,
+  MonacoLoadingFallback,
+  registerDeployOpsThemes,
+} from './monacoTheme';
 
 interface SystemdCodeEditorProps {
   value: string;
@@ -9,6 +15,7 @@ interface SystemdCodeEditorProps {
 }
 
 const registerSystemdLanguage: BeforeMount = (monaco) => {
+  registerDeployOpsThemes(monaco);
   if (monaco.languages.getLanguages().some((lang: { id: string }) => lang.id === 'systemd')) {
     return;
   }
@@ -93,17 +100,14 @@ export function SystemdCodeEditor({
       height={height}
       className={className}
       language="systemd"
-      theme={theme === 'dark' ? 'vs-dark' : 'light'}
+      theme={getDeployOpsEditorTheme(theme)}
       beforeMount={registerSystemdLanguage}
+      loading={<MonacoLoadingFallback />}
       value={value}
       onChange={(val) => onChange(val ?? '')}
       options={{
-        minimap: { enabled: false },
-        fontSize: 13,
-        scrollBeyondLastLine: false,
-        automaticLayout: true,
+        ...BASE_MONACO_OPTIONS,
         tabSize: 2,
-        renderLineHighlight: 'line',
         wordWrap: 'off',
       }}
     />
