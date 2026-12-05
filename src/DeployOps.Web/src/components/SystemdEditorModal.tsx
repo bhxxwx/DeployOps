@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { CheckCircle2, Code2, FormInput, Plus, ShieldAlert, Sparkles, Trash2, X } from 'lucide-react';
+import { CheckCircle2, Code2, FileCode2, FormInput, Plus, ShieldAlert, Sparkles, Trash2, X } from 'lucide-react';
 import { systemdApi } from '../api/client';
 import type { SystemdPatchRequest, SystemdUnitModelDto } from '../api/types';
 import { ConfirmModal } from './ConfirmModal';
 import { CustomSelect } from './CustomSelect';
 import { SystemdCodeEditor } from './SystemdCodeEditor';
+import { SystemdTemplateModal, type SystemdTemplatePreviewContext } from './SystemdTemplateModal';
 
 interface SystemdEditorModalProps {
   open: boolean;
@@ -75,6 +76,8 @@ export function SystemdEditorModal({
   const [verifying, setVerifying] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
+  const [templateEditorOpen, setTemplateEditorOpen] = useState(false);
+  const [templatePreviewContext, setTemplatePreviewContext] = useState<SystemdTemplatePreviewContext | null>(null);
   const [sourceMeta, setSourceMeta] = useState<{
     exists: boolean;
     isProtected: boolean;
@@ -99,6 +102,7 @@ export function SystemdEditorModal({
   };
 
   const dirtyFieldsRef = useRef<Set<keyof SystemdUnitModelDto>>(new Set());
+  const sourceEditedRef = useRef(false);
   const lastSyncedRef = useRef({
     unitName: DEFAULT_MODEL.unitName,
     user: DEFAULT_MODEL.user,
@@ -137,7 +141,10 @@ export function SystemdEditorModal({
     setVerifyMsg(null);
     setMode('form');
     setDeleteConfirmOpen(false);
+    setTemplateEditorOpen(false);
+    setTemplatePreviewContext(null);
     setDeleting(false);
+    sourceEditedRef.current = false;
     setSourceMeta({
       exists: Boolean(initialUnitName),
       isProtected: initialMetaRef.current.isProtected,
@@ -280,28 +287,46 @@ export function SystemdEditorModal({
     }
   };
 
+  const resolveCurrentModelForTemplate = async (): Promise<SystemdUnitModelDto> => {
+    let base = model;
+    if (mode === 'source' && rawContent.trim()) {
+      try {
+        base = await systemdApi.parse(hostId, model.unitName || 'myapp.service', rawContent);
+      } catch {
+        base = model;
+      }
+    }
+    return base;
+  };
+
   const handleApplyAspNetTemplate = async () => {
     setError(null);
     try {
-      let base = model;
-      if (mode === 'source' && rawContent.trim()) {
-        try {
-          base = await systemdApi.parse(hostId, model.unitName || 'myapp.service', rawContent);
-        } catch {
-          base = model;
-        }
-      }
+      const base = await resolveCurrentModelForTemplate();
+      const preserveAll = isEditing || (mode === 'source' && sourceEditedRef.current);
+      const dirty = dirtyFieldsRef.current;
 
-      const tpl = await systemdApi.aspNetTemplate(
-        base.unitName || 'myapp.service',
-        base.workingDirectory,
-        base.execStart,
-        base.user
-      );
+      const preserveEnv =
+        (preserveAll || dirty.has('environment')) &&
+        base.environment &&
+        base.environment.length > 0;
+
+      const tpl = await systemdApi.template({
+        unitName: base.unitName || 'myapp.service',
+        description: preserveAll || dirty.has('description') ? base.description || null : null,
+        workingDirectory: preserveAll || dirty.has('workingDirectory') ? base.workingDirectory || null : null,
+        execStart: preserveAll || dirty.has('execStart') ? base.execStart || null : null,
+        user: preserveAll || dirty.has('user') ? base.user || null : null,
+        group: preserveAll || dirty.has('group') ? base.group || null : null,
+        extractedEnvVars: preserveEnv ? base.environment : null,
+        envMergeComment: preserveEnv ? '# 以下为当前服务原有的自定义环境变量，请核对后保留' : null,
+      });
+
       setModel(tpl.model);
       setRawContent(tpl.rawContent);
       setVerifyMsg(null);
       dirtyFieldsRef.current.clear();
+      sourceEditedRef.current = false;
       lastSyncedRef.current = {
         unitName: tpl.model.unitName,
         user: tpl.model.user,
@@ -310,6 +335,23 @@ export function SystemdEditorModal({
     } catch (err) {
       setError(err instanceof Error ? err.message : '套用 ASP.NET 模板失败');
     }
+  };
+
+  const handleOpenTemplateEditor = async () => {
+    const base = await resolveCurrentModelForTemplate();
+    const preserveAll = isEditing || (mode === 'source' && sourceEditedRef.current);
+    const dirty = dirtyFieldsRef.current;
+
+    setTemplatePreviewContext({
+      unitName: base.unitName || 'myapp.service',
+      description: preserveAll || dirty.has('description') ? base.description : undefined,
+      workingDirectory: preserveAll || dirty.has('workingDirectory') ? base.workingDirectory : undefined,
+      execStart: preserveAll || dirty.has('execStart') ? base.execStart : undefined,
+      user: preserveAll || dirty.has('user') ? base.user : undefined,
+      group: preserveAll || dirty.has('group') ? base.group : undefined,
+      environment: preserveAll || dirty.has('environment') ? base.environment : undefined,
+    });
+    setTemplateEditorOpen(true);
   };
 
   const handleVerify = async () => {
@@ -425,11 +467,23 @@ export function SystemdEditorModal({
           <div className="flex items-center gap-2">
             <button
               type="button"
+              disabled={loading}
               onClick={() => void handleApplyAspNetTemplate()}
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-lg bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 hover:bg-indigo-500/20"
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-lg bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 hover:bg-indigo-500/20 disabled:opacity-40"
+              title="按当前已保存的 ASP.NET 模板重新生成配置（保留当前服务核心字段与环境变量）"
             >
               <Sparkles className="w-3.5 h-3.5" />
               套用 ASP.NET 模板
+            </button>
+            <button
+              type="button"
+              disabled={loading}
+              onClick={() => void handleOpenTemplateEditor()}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40"
+              title="自定义 ASP.NET .service 模板"
+            >
+              <FileCode2 className="w-3.5 h-3.5" />
+              编辑模板
             </button>
             <button
               type="button"
@@ -660,7 +714,13 @@ export function SystemdEditorModal({
             </div>
           ) : (
             <div className="h-[420px] rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0b1120]">
-              <SystemdCodeEditor value={rawContent} onChange={setRawContent} />
+              <SystemdCodeEditor
+                value={rawContent}
+                onChange={(val) => {
+                  sourceEditedRef.current = true;
+                  setRawContent(val);
+                }}
+              />
             </div>
           )}
         </div>
@@ -736,6 +796,13 @@ export function SystemdEditorModal({
         </div>
       </div>
     </div>
+
+    <SystemdTemplateModal
+      open={templateEditorOpen}
+      previewContext={templatePreviewContext}
+      onSavedAndApply={handleApplyAspNetTemplate}
+      onClose={() => setTemplateEditorOpen(false)}
+    />
 
     <ConfirmModal
       open={deleteConfirmOpen}

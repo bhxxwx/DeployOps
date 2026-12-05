@@ -16,6 +16,18 @@ public sealed class DeployOpsDbContext(DbContextOptions<DeployOpsDbContext> opti
     public DbSet<DeploymentFileChangeEntity> DeploymentFileChanges => Set<DeploymentFileChangeEntity>();
     public DbSet<AppSettingEntity> AppSettings => Set<AppSettingEntity>();
 
+    internal void EnsureSchema()
+    {
+        if (Database.EnsureCreated()) return;
+
+        using var transaction = Database.BeginTransaction();
+        var hasCleanOption = Database.SqlQueryRaw<int>(
+            """SELECT COUNT(*) AS Value FROM pragma_table_info('Projects') WHERE name = 'CleanPublishDirBeforeBuild'""").Single();
+        if (hasCleanOption == 0)
+            Database.ExecuteSqlRaw("ALTER TABLE Projects ADD COLUMN CleanPublishDirBeforeBuild INTEGER NOT NULL DEFAULT 0");
+        transaction.Commit();
+    }
+
     protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
     {
         configurationBuilder
@@ -41,6 +53,7 @@ public sealed class DeployOpsDbContext(DbContextOptions<DeployOpsDbContext> opti
             entity.HasKey(e => e.Id);
             entity.Property(e => e.Name).HasMaxLength(150).IsRequired();
             entity.Property(e => e.LocalPublishDir).IsRequired();
+            entity.Property(e => e.CleanPublishDirBeforeBuild).HasDefaultValue(false);
             entity.Property(e => e.RemoteWorkDir).IsRequired();
             entity.HasOne(e => e.Host)
                 .WithMany(h => h.Projects)

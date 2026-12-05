@@ -86,7 +86,34 @@ public sealed record SystemdTemplateRequest(
     string? ExecStart = null,
     string? User = null,
     string? Group = null,
-    IReadOnlyList<EnvVarPairDto>? ExtractedEnvVars = null);
+    IReadOnlyList<EnvVarPairDto>? ExtractedEnvVars = null,
+    string? EnvMergeComment = null);
+
+public sealed record SystemdTemplatePlaceholderDto(
+    string Token,
+    string Label,
+    string Description,
+    string ExampleValue);
+
+public sealed record AspNetTemplateConfigDto(
+    string Content,
+    string DefaultContent,
+    bool IsCustomized,
+    DateTimeOffset? UpdatedAt,
+    IReadOnlyList<SystemdTemplatePlaceholderDto> Placeholders);
+
+public sealed record SaveAspNetTemplateRequest(string Content);
+
+public sealed record PreviewAspNetTemplateRequest(
+    string TemplateContent,
+    string UnitName = "myapp.service",
+    string? Description = null,
+    string? WorkingDirectory = null,
+    string? ExecStart = null,
+    string? User = null,
+    string? Group = null,
+    IReadOnlyList<EnvVarPairDto>? ExtractedEnvVars = null,
+    string? EnvMergeComment = null);
 
 public sealed record SystemdPatchRequest(
     string BaseContent,

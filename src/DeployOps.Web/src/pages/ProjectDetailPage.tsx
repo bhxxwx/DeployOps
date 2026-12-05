@@ -87,8 +87,10 @@ export function ProjectDetailPage() {
     }
   };
 
+  const canRunLocalBuild = project.buildEnabled && Boolean(project.buildCommand?.trim());
+
   const openDeployModal = () => {
-    setOptRunBuild(project.buildEnabled);
+    setOptRunBuild(canRunLocalBuild);
     setOptCreateBackup(project.backupBeforeDeploy);
     setDeployOptionsOpen(true);
   };
@@ -97,7 +99,7 @@ export function ProjectDetailPage() {
     setErrorMsg(null);
     try {
       const { runId } = await deploymentsApi.startDeploy(project.id, {
-        runLocalBuild: overrideBuild ?? optRunBuild,
+        runLocalBuild: canRunLocalBuild && (overrideBuild ?? optRunBuild),
         createBackup: overrideBackup ?? optCreateBackup,
         confirmCleanExtraFiles: confirmCleanExtra,
       });
@@ -398,18 +400,20 @@ export function ProjectDetailPage() {
               </button>
             </div>
             <div className="p-5 space-y-3 text-sm">
-              <label className="flex items-start gap-2.5 cursor-pointer">
+              <label className={`flex items-start gap-2.5 ${canRunLocalBuild ? 'cursor-pointer' : 'cursor-not-allowed text-slate-400'}`}>
                 <input
                   type="checkbox"
-                  checked={optRunBuild}
-                  disabled={!project.buildCommand}
+                  checked={canRunLocalBuild && optRunBuild}
+                  disabled={!canRunLocalBuild}
                   onChange={(e) => setOptRunBuild(e.target.checked)}
                   className="mt-1 rounded border-slate-300 text-indigo-600"
                 />
                 <div>
                   <div className="font-medium">先执行本地构建再部署 (dotnet publish)</div>
                   <div className="text-xs text-slate-400 font-mono">
-                    {project.buildCommand || '尚未配置构建命令，将直接增量同步当前发布目录'}
+                    {project.buildEnabled
+                      ? project.buildCommand || '请先在项目设置中填写构建命令'
+                      : '请先在项目设置中勾选“默认开启前置本地构建”'}
                   </div>
                 </div>
               </label>

@@ -125,6 +125,7 @@ public static class DeployOpsServerHost
         builder.Services.AddScoped<IDeploymentPipelineService, DeploymentPipelineService>();
 
         // Systemd, tmux, certbot, nginx & project files services
+        builder.Services.AddScoped<ISystemdTemplateStore, SystemdTemplateStore>();
         builder.Services.AddScoped<ISystemdServiceManager, SystemdServiceManager>();
         builder.Services.AddScoped<ITmuxMigrationService, TmuxMigrationService>();
         builder.Services.AddScoped<ICertbotServiceManager, CertbotServiceManager>();
@@ -143,7 +144,7 @@ public static class DeployOpsServerHost
         // Ensure SQLite schema & WAL mode on startup
         using (var scope = app.Services.CreateScope()) {
             var db = scope.ServiceProvider.GetRequiredService<DeployOpsDbContext>();
-            db.Database.EnsureCreated();
+            db.EnsureSchema();
             db.Database.ExecuteSqlRaw("PRAGMA journal_mode=WAL;");
         }
 

@@ -12,3 +12,4 @@ src/DeployOps.Server/wwwroot/
 *.suo
 TestResults/
 *.log
+Output/

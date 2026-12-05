@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Cpu,
+  FileCode2,
   FileText,
   FolderPlus,
   Loader2,
@@ -27,6 +28,7 @@ import { ConfirmModal } from '../components/ConfirmModal';
 import { CustomSelect } from '../components/CustomSelect';
 import { ProjectFormModal, type ProjectInitialPreset } from '../components/ProjectFormModal';
 import { SystemdEditorModal } from '../components/SystemdEditorModal';
+import { SystemdTemplateModal } from '../components/SystemdTemplateModal';
 import { TmuxMigrationModal } from '../components/TmuxMigrationModal';
 import { useAppStore } from '../stores/appStore';
 import { formatBytes } from '../utils/format';
@@ -86,6 +88,7 @@ export function ServicesPage() {
 
   const [editorOpen, setEditorOpen] = useState(false);
   const [editingUnit, setEditingUnit] = useState<string | null>(null);
+  const [templateEditorOpen, setTemplateEditorOpen] = useState(false);
   const [tmuxOpen, setTmuxOpen] = useState(false);
   const [takeoverPreset, setTakeoverPreset] = useState<ProjectInitialPreset | null>(null);
 
@@ -168,6 +171,16 @@ export function ServicesPage() {
               dotClass: h.lastProbe?.sshConnected ? 'bg-emerald-500' : 'bg-slate-400',
             }))}
           />
+
+          <button
+            type="button"
+            onClick={() => setTemplateEditorOpen(true)}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-medium rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+            title="编辑默认 ASP.NET .service 模板（生效于套用模板、新建服务与 tmux 迁移）"
+          >
+            <FileCode2 className="w-4 h-4 text-indigo-500" />
+            编辑模板
+          </button>
 
           <button
             type="button"
@@ -636,6 +649,11 @@ export function ServicesPage() {
           />
         </>
       )}
+
+      <SystemdTemplateModal
+        open={templateEditorOpen}
+        onClose={() => setTemplateEditorOpen(false)}
+      />
 
       <ConfirmModal
         open={Boolean(pendingAction)}

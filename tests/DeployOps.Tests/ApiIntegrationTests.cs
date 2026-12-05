@@ -114,6 +114,12 @@ public sealed class ApiIntegrationTests : IDisposable
         var project = await createProjRes.Content.ReadFromJsonAsync<ProjectDto>();
         Assert.NotNull(project);
         Assert.Equal("billing-api.service", project.BoundServiceUnit);
+        Assert.False(project.CleanPublishDirBeforeBuild);
+
+        var disabledBuild = await _client.PostAsJsonAsync($"/api/projects/{project.Id}/deploy", new StartDeployRequest(RunLocalBuild: true));
+        Assert.Equal(HttpStatusCode.Conflict, disabledBuild.StatusCode);
+        Assert.Contains("LOCAL_BUILD_DISABLED", await disabledBuild.Content.ReadAsStringAsync());
+        Assert.Empty(await _client.GetFromJsonAsync<List<DeploymentRunSummaryDto>>($"/api/projects/{project.Id}/deployments") ?? []);
 
         // Creating another project on the same host bound to the same service must conflict (409)
         var dupProjReq = projReq with { Name = "Duplicate Binding", BoundServiceUnit = "BILLING-API" };
@@ -123,8 +129,14 @@ public sealed class ApiIntegrationTests : IDisposable
         Assert.Contains("SERVICE_ALREADY_BOUND", dupBody);
 
         // Updating the same project keeping its own BoundServiceUnit must succeed
-        var updateSelfRes = await _client.PutAsJsonAsync($"/api/projects/{project.Id}", projReq with { Name = "Billing Api Updated" });
+        var updateSelfRes = await _client.PutAsJsonAsync($"/api/projects/{project.Id}", projReq with
+        {
+            Name = "Billing Api Updated", BuildEnabled = true, BuildWorkingDir = _tempDir.FullName,
+            CleanPublishDirBeforeBuild = true, BuildCommand = "dotnet publish -o ./publish"
+        });
         Assert.Equal(HttpStatusCode.OK, updateSelfRes.StatusCode);
+        var savedProject = await _client.GetFromJsonAsync<ProjectDto>($"/api/projects/{project.Id}");
+        Assert.True(savedProject!.CleanPublishDirBeforeBuild);
 
         // Deleting systemd service on existing host without matching confirmUnitName must fail (400)
         var missingConfirmDel = await _client.DeleteAsync($"/api/hosts/{host.Id}/services/my-custom.service");
@@ -280,6 +292,92 @@ public sealed class ApiIntegrationTests : IDisposable
     }
 
     [Fact]
+    public async Task AspNet_Template_Config_Crud_Preview_And_Unified_Rendering_Work()
+    {
+        // 1. Default config
+        var initial = await _client.GetFromJsonAsync<AspNetTemplateConfigDto>("/api/systemd/template/aspnet/config");
+        Assert.NotNull(initial);
+        Assert.False(initial.IsCustomized);
+        Assert.Null(initial.UpdatedAt);
+        Assert.Contains("{{workingDirectory}}", initial.Content);
+        Assert.NotEmpty(initial.Placeholders);
+
+        // 2. Validation failures (empty / missing [Service])
+        var emptyRes = await _client.PutAsJsonAsync("/api/systemd/template/aspnet/config", new SaveAspNetTemplateRequest("   "));
+        Assert.Equal(HttpStatusCode.BadRequest, emptyRes.StatusCode);
+        Assert.Contains("INVALID_SYSTEMD_TEMPLATE", await emptyRes.Content.ReadAsStringAsync());
+
+        var noServiceRes = await _client.PutAsJsonAsync("/api/systemd/template/aspnet/config", new SaveAspNetTemplateRequest("[Unit]\nDescription=Only Unit\n"));
+        Assert.Equal(HttpStatusCode.BadRequest, noServiceRes.StatusCode);
+        Assert.Contains("INVALID_SYSTEMD_TEMPLATE", await noServiceRes.Content.ReadAsStringAsync());
+
+        // 3. Preview draft without saving
+        const string draftTemplate =
+            "[Unit]\r\nDescription={{description}}\r\n\r\n" +
+            "[Service]\r\nType=exec\r\nUser=deploy\r\nWorkingDirectory={{workingDirectory}}\r\n" +
+            "ExecStart={{execStart}}\r\nMemoryMax=2G\r\nSyslogIdentifier={{shortName}}\r\n\r\n" +
+            "[Install]\r\nWantedBy=multi-user.target\r\n";
+
+        var previewRes = await _client.PostAsJsonAsync(
+            "/api/systemd/template/aspnet/preview",
+            new PreviewAspNetTemplateRequest(
+                TemplateContent: draftTemplate,
+                UnitName: "orders.service",
+                WorkingDirectory: "/srv/orders",
+                User: "ignored-user"));
+        previewRes.EnsureSuccessStatusCode();
+        var preview = await previewRes.Content.ReadFromJsonAsync<SystemdTemplateEnvelope>();
+        Assert.NotNull(preview);
+        Assert.DoesNotContain("\r", preview.rawContent);
+        Assert.Contains("User=deploy\n", preview.rawContent);
+        Assert.Contains("MemoryMax=2G\n", preview.rawContent);
+        Assert.Contains("WorkingDirectory=/srv/orders\n", preview.rawContent);
+
+        // 4. Save custom template
+        var saveRes = await _client.PutAsJsonAsync("/api/systemd/template/aspnet/config", new SaveAspNetTemplateRequest(draftTemplate));
+        saveRes.EnsureSuccessStatusCode();
+        var saved = await saveRes.Content.ReadFromJsonAsync<AspNetTemplateConfigDto>();
+        Assert.NotNull(saved);
+        Assert.True(saved.IsCustomized);
+        Assert.NotNull(saved.UpdatedAt);
+        Assert.DoesNotContain("\r", saved.Content);
+
+        // 5. Both GET /api/systemd/template/aspnet and POST /api/systemd/template use the saved template
+        var getRendered = await _client.GetFromJsonAsync<SystemdTemplateEnvelope>("/api/systemd/template/aspnet?unitName=pay-api&workingDirectory=/srv/pay");
+        Assert.NotNull(getRendered);
+        Assert.Contains("User=deploy\n", getRendered.rawContent);
+        Assert.Contains("MemoryMax=2G\n", getRendered.rawContent);
+        Assert.Contains("SyslogIdentifier=pay-api\n", getRendered.rawContent);
+
+        var postRenderedRes = await _client.PostAsJsonAsync("/api/systemd/template", new SystemdTemplateRequest(
+            UnitName: "pay-api.service",
+            Description: "Pay API",
+            WorkingDirectory: "/srv/pay",
+            ExecStart: "/usr/bin/dotnet /srv/pay/Pay.dll",
+            User: "www-data",
+            ExtractedEnvVars: [new EnvVarPairDto("ASPNETCORE_URLS", "http://127.0.0.1:5099")],
+            EnvMergeComment: "# 保留原服务环境变量"));
+        postRenderedRes.EnsureSuccessStatusCode();
+        var postRendered = await postRenderedRes.Content.ReadFromJsonAsync<SystemdTemplateEnvelope>();
+        Assert.NotNull(postRendered);
+        Assert.Contains("User=deploy\n", postRendered.rawContent);
+        Assert.Contains("MemoryMax=2G\n", postRendered.rawContent);
+        Assert.Contains("# 保留原服务环境变量\nEnvironment=ASPNETCORE_URLS=http://127.0.0.1:5099\n", postRendered.rawContent);
+
+        // 6. Reset to built-in default
+        var resetRes = await _client.DeleteAsync("/api/systemd/template/aspnet/config");
+        resetRes.EnsureSuccessStatusCode();
+        var reset = await resetRes.Content.ReadFromJsonAsync<AspNetTemplateConfigDto>();
+        Assert.NotNull(reset);
+        Assert.False(reset.IsCustomized);
+        Assert.Null(reset.UpdatedAt);
+
+        var afterReset = await _client.GetFromJsonAsync<SystemdTemplateEnvelope>("/api/systemd/template/aspnet?unitName=pay-api");
+        Assert.NotNull(afterReset);
+        Assert.Contains("MemoryMax=800M\n", afterReset.rawContent);
+    }
+
+    [Fact]
     public async Task Systemd_Delete_Endpoint_Rejects_Protected_Invalid_And_Missing_Host()
     {
         var protectedRes = await _client.DeleteAsync("/api/hosts/1/services/ssh.service");
@@ -299,6 +397,20 @@ public sealed class ApiIntegrationTests : IDisposable
         Assert.Equal(HttpStatusCode.NotFound, missingHostRes.StatusCode);
         var missingHostBody = await missingHostRes.Content.ReadAsStringAsync();
         Assert.Contains("HOST_NOT_FOUND", missingHostBody);
+    }
+
+    [Fact]
+    public void Existing_database_gains_cleanup_option_disabled_and_keeps_existing_projects()
+    {
+        using var db = new DeployOpsDbContext(new DbContextOptionsBuilder<DeployOpsDbContext>()
+            .UseSqlite("Data Source=:memory:").Options);
+        db.Database.OpenConnection();
+        db.Database.ExecuteSqlRaw("CREATE TABLE Projects (Id INTEGER PRIMARY KEY, Name TEXT NOT NULL)");
+        db.Database.ExecuteSqlRaw("INSERT INTO Projects VALUES (1, 'legacy')");
+        db.EnsureSchema();
+        db.EnsureSchema();
+        Assert.Equal(0, db.Database.SqlQueryRaw<int>(
+            "SELECT CleanPublishDirBeforeBuild AS Value FROM Projects WHERE Name = 'legacy'").Single());
     }
 
     private sealed record SystemdTemplateEnvelope(SystemdUnitModelDto model, string rawContent);

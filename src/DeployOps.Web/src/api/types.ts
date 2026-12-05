@@ -118,6 +118,7 @@ export interface ProjectDto {
   backupBeforeDeploy: boolean;
   backupDir?: string | null;
   buildEnabled: boolean;
+  cleanPublishDirBeforeBuild: boolean;
   buildWorkingDir?: string | null;
   buildCommand?: string | null;
   preDeployHook?: string | null;
@@ -141,6 +142,7 @@ export interface SaveProjectRequest {
   backupBeforeDeploy: boolean;
   backupDir?: string | null;
   buildEnabled: boolean;
+  cleanPublishDirBeforeBuild: boolean;
   buildWorkingDir?: string | null;
   buildCommand?: string | null;
   preDeployHook?: string | null;
@@ -282,6 +284,34 @@ export interface SystemdTemplateRequest {
   user?: string | null;
   group?: string | null;
   extractedEnvVars?: EnvVarPairDto[] | null;
+  envMergeComment?: string | null;
+}
+
+export interface SystemdTemplatePlaceholderDto {
+  token: string;
+  label: string;
+  description: string;
+  exampleValue: string;
+}
+
+export interface AspNetTemplateConfigDto {
+  content: string;
+  defaultContent: string;
+  isCustomized: boolean;
+  updatedAt?: string | null;
+  placeholders: SystemdTemplatePlaceholderDto[];
+}
+
+export interface PreviewAspNetTemplateRequest {
+  templateContent: string;
+  unitName?: string;
+  description?: string | null;
+  workingDirectory?: string | null;
+  execStart?: string | null;
+  user?: string | null;
+  group?: string | null;
+  extractedEnvVars?: EnvVarPairDto[] | null;
+  envMergeComment?: string | null;
 }
 
 export interface SystemdPatchRequest {

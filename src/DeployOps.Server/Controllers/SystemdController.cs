@@ -5,7 +5,9 @@ using Microsoft.AspNetCore.Mvc;
 namespace DeployOps.Server.Controllers;
 
 [ApiController]
-public sealed class SystemdController(ISystemdServiceManager manager) : ControllerBase
+public sealed class SystemdController(
+    ISystemdServiceManager manager,
+    ISystemdTemplateStore templateStore) : ControllerBase
 {
     [HttpGet("api/hosts/{hostId:int}/services")]
     public async Task<ActionResult<IReadOnlyList<SystemdServiceSummaryDto>>> List(
@@ -30,34 +32,48 @@ public sealed class SystemdController(ISystemdServiceManager manager) : Controll
     public ActionResult<object> Patch([FromBody] SystemdPatchRequest req)
         => Ok(new { rawContent = ServiceUnitParser.Patch(req) });
 
+    [HttpGet("api/systemd/template/aspnet/config")]
+    public async Task<ActionResult<AspNetTemplateConfigDto>> GetAspNetTemplateConfig(CancellationToken ct)
+        => Ok(await templateStore.GetAspNetConfigAsync(ct));
+
+    [HttpPut("api/systemd/template/aspnet/config")]
+    public async Task<ActionResult<AspNetTemplateConfigDto>> SaveAspNetTemplateConfig(
+        [FromBody] SaveAspNetTemplateRequest req,
+        CancellationToken ct)
+        => Ok(await templateStore.SaveAspNetConfigAsync(req.Content, ct));
+
+    [HttpDelete("api/systemd/template/aspnet/config")]
+    public async Task<ActionResult<AspNetTemplateConfigDto>> ResetAspNetTemplateConfig(CancellationToken ct)
+        => Ok(await templateStore.ResetAspNetConfigAsync(ct));
+
+    [HttpPost("api/systemd/template/aspnet/preview")]
+    public ActionResult<object> PreviewAspNetTemplate([FromBody] PreviewAspNetTemplateRequest req)
+    {
+        var (model, rawContent) = templateStore.PreviewAspNet(req);
+        return Ok(new { model, rawContent });
+    }
+
     [HttpGet("api/systemd/template/aspnet")]
-    public ActionResult<object> GetAspNetTemplate(
+    public async Task<ActionResult<object>> GetAspNetTemplate(
         [FromQuery] string unitName = "myapp.service",
         [FromQuery] string? description = null,
         [FromQuery] string? workingDirectory = null,
         [FromQuery] string? execStart = null,
-        [FromQuery] string? user = null)
+        [FromQuery] string? user = null,
+        CancellationToken ct = default)
     {
-        var (model, rawContent) = ServiceUnitParser.CreateComprehensiveTemplate(
-            unitName,
-            description,
-            workingDirectory,
-            execStart,
-            user);
+        var (model, rawContent) = await templateStore.RenderAspNetAsync(
+            new SystemdTemplateRequest(unitName, description, workingDirectory, execStart, user),
+            ct);
         return Ok(new { model, rawContent });
     }
 
     [HttpPost("api/systemd/template")]
-    public ActionResult<object> CreateTemplate([FromBody] SystemdTemplateRequest req)
+    public async Task<ActionResult<object>> CreateTemplate(
+        [FromBody] SystemdTemplateRequest req,
+        CancellationToken ct = default)
     {
-        var (model, rawContent) = ServiceUnitParser.CreateComprehensiveTemplate(
-            req.UnitName,
-            req.Description,
-            req.WorkingDirectory,
-            req.ExecStart,
-            req.User,
-            req.Group,
-            req.ExtractedEnvVars);
+        var (model, rawContent) = await templateStore.RenderAspNetAsync(req, ct);
         return Ok(new { model, rawContent });
     }
 

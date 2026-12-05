@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { FolderOpen, Plus, ShieldCheck, Trash2, X, CheckCircle2, AlertTriangle } from 'lucide-react';
 import { fsApi, hostsApi, projectsApi, systemdApi } from '../api/client';
 import type { ExcludeRuleDto, ProjectDto, SaveProjectRequest } from '../api/types';
+import { defaultPublishCommand, updatePublishOutput } from '../utils/publishCommand';
 import { ComboSelect, CustomSelect } from './CustomSelect';
 import { LocalFolderPickerModal } from './LocalFolderPickerModal';
 
@@ -43,8 +44,9 @@ export function ProjectFormModal({ open, editingProject, initialPreset, onSaved,
   const [backupBeforeDeploy, setBackupBeforeDeploy] = useState(false);
   const [backupDir, setBackupDir] = useState('');
   const [buildEnabled, setBuildEnabled] = useState(false);
+  const [cleanPublishDirBeforeBuild, setCleanPublishDirBeforeBuild] = useState(false);
   const [buildWorkingDir, setBuildWorkingDir] = useState('');
-  const [buildCommand, setBuildCommand] = useState('dotnet publish -c Release -r linux-x64 --self-contained false -o ./publish');
+  const [buildCommand, setBuildCommand] = useState(defaultPublishCommand);
   const [preDeployHook, setPreDeployHook] = useState('');
   const [postDeployHook, setPostDeployHook] = useState('');
   const [executablePathsText, setExecutablePathsText] = useState('');
@@ -78,10 +80,13 @@ export function ProjectFormModal({ open, editingProject, initialPreset, onSaved,
       setBackupBeforeDeploy(editingProject.backupBeforeDeploy);
       setBackupDir(editingProject.backupDir ?? '');
       setBuildEnabled(editingProject.buildEnabled);
+      setCleanPublishDirBeforeBuild(editingProject.cleanPublishDirBeforeBuild);
       setBuildWorkingDir(editingProject.buildWorkingDir ?? '');
-      setBuildCommand(
-        editingProject.buildCommand || 'dotnet publish -c Release -r linux-x64 --self-contained false -o ./publish'
-      );
+      setBuildCommand(updatePublishOutput(
+        editingProject.buildCommand || defaultPublishCommand,
+        editingProject.localPublishDir,
+        editingProject.buildEnabled ? editingProject.localPublishDir : '',
+      ));
       setPreDeployHook(editingProject.preDeployHook ?? '');
       setPostDeployHook(editingProject.postDeployHook ?? '');
       setExecutablePathsText(editingProject.executablePaths.join(', '));
@@ -98,8 +103,9 @@ export function ProjectFormModal({ open, editingProject, initialPreset, onSaved,
       setBackupBeforeDeploy(false);
       setBackupDir('');
       setBuildEnabled(false);
+      setCleanPublishDirBeforeBuild(false);
       setBuildWorkingDir('');
-      setBuildCommand('dotnet publish -c Release -r linux-x64 --self-contained false -o ./publish');
+      setBuildCommand(defaultPublishCommand);
       setPreDeployHook('');
       setPostDeployHook('');
       setExecutablePathsText('');
@@ -126,8 +132,9 @@ export function ProjectFormModal({ open, editingProject, initialPreset, onSaved,
         backupBeforeDeploy,
         backupDir: backupDir.trim() || null,
         buildEnabled,
+        cleanPublishDirBeforeBuild: buildEnabled && cleanPublishDirBeforeBuild,
         buildWorkingDir: buildWorkingDir.trim() || null,
-        buildCommand: buildCommand.trim() || null,
+        buildCommand: (buildEnabled ? updatePublishOutput(buildCommand, localPublishDir, localPublishDir) : buildCommand).trim() || null,
         preDeployHook: preDeployHook.trim() || null,
         postDeployHook: postDeployHook.trim() || null,
         executablePaths: execPaths,
@@ -150,6 +157,11 @@ export function ProjectFormModal({ open, editingProject, initialPreset, onSaved,
   });
 
   if (!open) return null;
+
+  const changePublishDir = (directory: string) => {
+    if (buildEnabled) setBuildCommand(updatePublishOutput(buildCommand, localPublishDir, directory));
+    setLocalPublishDir(directory);
+  };
 
   const addCustomRule = () => {
     const p = newRulePattern.trim();
@@ -224,7 +236,7 @@ export function ProjectFormModal({ open, editingProject, initialPreset, onSaved,
                 <input
                   required
                   value={localPublishDir}
-                  onChange={(e) => setLocalPublishDir(e.target.value)}
+                  onChange={(e) => changePublishDir(e.target.value)}
                   placeholder="D:\Projects\MyApp\bin\Release\net10.0\linux-x64\publish"
                   className="flex-1 px-3 py-2 text-sm font-mono rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
                 />
@@ -421,7 +433,10 @@ export function ProjectFormModal({ open, editingProject, initialPreset, onSaved,
               <input
                 type="checkbox"
                 checked={buildEnabled}
-                onChange={(e) => setBuildEnabled(e.target.checked)}
+                onChange={(e) => {
+                  setBuildEnabled(e.target.checked);
+                  setBuildCommand(updatePublishOutput(buildCommand, localPublishDir, e.target.checked ? localPublishDir : ''));
+                }}
                 className="rounded border-slate-300 text-indigo-600"
               />
               <span>默认开启前置本地构建 (dotnet publish)</span>
@@ -430,9 +445,10 @@ export function ProjectFormModal({ open, editingProject, initialPreset, onSaved,
             {buildEnabled && (
               <div className="space-y-3 pt-1">
                 <div>
-                  <label className="block text-xs text-slate-500 mb-1">构建工作目录 (.csproj 或 .sln 所在目录)</label>
+                  <label className="block text-xs text-slate-500 mb-1">构建工作目录 (.csproj 或 .sln 所在目录) *</label>
                   <div className="flex gap-2">
                     <input
+                      required
                       value={buildWorkingDir}
                       onChange={(e) => setBuildWorkingDir(e.target.value)}
                       placeholder="D:\Projects\MyApp"
@@ -448,13 +464,27 @@ export function ProjectFormModal({ open, editingProject, initialPreset, onSaved,
                   </div>
                 </div>
                 <div>
-                  <label className="block text-xs text-slate-500 mb-1">构建命令</label>
+                  <label className="block text-xs text-slate-500 mb-1">构建命令 *</label>
                   <input
+                    required
                     value={buildCommand}
                     onChange={(e) => setBuildCommand(e.target.value)}
                     className="w-full px-3 py-1.5 text-xs font-mono rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
                   />
                 </div>
+                <label className="flex items-start gap-2 text-xs cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={cleanPublishDirBeforeBuild}
+                    onChange={(e) => setCleanPublishDirBeforeBuild(e.target.checked)}
+                    className="mt-0.5 rounded border-slate-300 text-indigo-600"
+                  />
+                  <span>每次构建前清空本地发布产物目录
+                    <span className="block mt-1 text-slate-500 break-all">
+                      永久删除{localPublishDir.trim() ? `「${localPublishDir.trim()}」` : '该目录'}中的文件和子目录，保留目录本身。
+                    </span>
+                  </span>
+                </label>
               </div>
             )}
           </div>
@@ -537,7 +567,7 @@ export function ProjectFormModal({ open, editingProject, initialPreset, onSaved,
         onClose={() => setPickerTarget(null)}
         onSelect={(selected) => {
           if (pickerTarget === 'publish') {
-            setLocalPublishDir(selected);
+            changePublishDir(selected);
             void validateLocalDir(selected);
           } else {
             setBuildWorkingDir(selected);

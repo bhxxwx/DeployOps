@@ -18,6 +18,7 @@ public sealed record ProjectDto(
     bool BackupBeforeDeploy,
     string? BackupDir,
     bool BuildEnabled,
+    bool CleanPublishDirBeforeBuild,
     string? BuildWorkingDir,
     string? BuildCommand,
     string? PreDeployHook,
@@ -46,4 +47,5 @@ public sealed record SaveProjectRequest(
     string? PostDeployHook,
     IReadOnlyList<string>? ExecutablePaths,
     string? HealthCheckUrl,
-    int HealthCheckTimeoutSec);
+    int HealthCheckTimeoutSec,
+    bool CleanPublishDirBeforeBuild = false);

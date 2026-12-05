@@ -24,4 +24,5 @@
 
   <Import Project="..\FrontendPublish.targets" />
 
+  <Import Project="FrontendPublish.targets" Condition="Exists('FrontendPublish.targets')" />
 </Project>

@@ -41,6 +41,11 @@ public sealed class DeploymentPipelineService(
             throw new DeployOpsException("HOST_NOT_FOUND", "项目关联的服务器配置不存在。", 404);
         }
 
+        if (request.RunLocalBuild == true && !project.BuildEnabled)
+        {
+            throw new DeployOpsException("LOCAL_BUILD_DISABLED", "请先在项目设置中启用前置本地构建。", 409);
+        }
+
         if (project.CleanRemoteExtraFiles && !request.ConfirmCleanExtraFiles)
         {
             throw new DeployOpsException(
@@ -174,15 +179,20 @@ public sealed class DeploymentPipelineService(
 
         try
         {
+            var cleanPublishDir = runLocalBuild && project.BuildEnabled && project.CleanPublishDirBeforeBuild;
+            using var publishDirectoryLock = lockManager.AcquirePublishDirectory(project.LocalPublishDir, cleanPublishDir);
             // Stage 0: Pre-Build (Optional Local Build)
             if (runLocalBuild)
             {
                 currentStage = "PreBuild";
                 await SetStageAsync(currentStage);
-                EmitLog(currentStage, "Info", $"开始执行本地构建: {project.BuildCommand} (工作目录: {project.BuildWorkingDir})");
+                var buildCommand = LocalPublishCommand.WithOutput(project.BuildCommand, project.LocalPublishDir) ?? string.Empty;
+                EmitLog(currentStage, "Info", $"开始执行本地构建: {buildCommand} (工作目录: {project.BuildWorkingDir})");
                 await buildRunner.RunBuildAsync(
                     project.BuildWorkingDir ?? string.Empty,
                     project.BuildCommand ?? string.Empty,
+                    project.LocalPublishDir,
+                    cleanPublishDir,
                     (lvl, line) => EmitLog(currentStage, lvl, line),
                     ct);
                 EmitLog(currentStage, "Info", "本地构建完成。");

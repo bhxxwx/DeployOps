@@ -175,6 +175,62 @@ public sealed class SystemdAndTmuxTests
     }
 
     [Fact]
+    public void RenderFromTemplate_Substitutes_Placeholders_Preserves_Hardcoded_Values_And_Merges_EnvVars()
+    {
+        const string customTemplate =
+            "[Unit]\r\n" +
+            "Description={{description}}\r\n" +
+            "\r\n" +
+            "[Service]\r\n" +
+            "Type=exec\r\n" +
+            "User=deploy\r\n" +
+            "WorkingDirectory={{workingDirectory}}\r\n" +
+            "ExecStart={{execStart}}\r\n" +
+            "MemoryMax=2G\r\n" +
+            "Environment=ASPNETCORE_ENVIRONMENT=Staging\r\n" +
+            "Environment=CUSTOM_FLAG=on\r\n" +
+            "SyslogIdentifier={{shortName}}\r\n" +
+            "\r\n" +
+            "[Install]\r\n" +
+            "WantedBy=multi-user.target\r\n";
+
+        var (model, raw) = ServiceUnitParser.RenderFromTemplate(
+            customTemplate,
+            unitName: "billing.service",
+            description: "Billing API",
+            workingDirectory: "/srv/billing",
+            execStart: "/usr/bin/dotnet /srv/billing/Billing.dll",
+            user: "root",
+            group: "root",
+            extractedEnvVars:
+            [
+                new EnvVarPairDto("ASPNETCORE_ENVIRONMENT", "Production"),
+                new EnvVarPairDto("DB_CONN", "Host=127.0.0.1;Port=5432")
+            ],
+            envMergeComment: "# 以下为当前服务原有的自定义环境变量，请核对后保留");
+
+        Assert.DoesNotContain("\r", raw);
+        Assert.Contains("Description=Billing API\n", raw);
+        // Hardcoded User=deploy must NOT be overwritten by incoming user="root"
+        Assert.Contains("User=deploy\n", raw);
+        Assert.DoesNotContain("User=root", raw);
+        Assert.Contains("WorkingDirectory=/srv/billing\n", raw);
+        Assert.Contains("ExecStart=/usr/bin/dotnet /srv/billing/Billing.dll\n", raw);
+        Assert.Contains("MemoryMax=2G\n", raw);
+        Assert.Contains("SyslogIdentifier=billing\n", raw);
+
+        // Merged env vars: existing key overridden in place, template-only key preserved, extra key appended
+        Assert.Contains("Environment=ASPNETCORE_ENVIRONMENT=Production\n", raw);
+        Assert.DoesNotContain("ASPNETCORE_ENVIRONMENT=Staging", raw);
+        Assert.Contains("Environment=CUSTOM_FLAG=on\n", raw);
+        Assert.Contains("# 以下为当前服务原有的自定义环境变量，请核对后保留\nEnvironment=\"DB_CONN=Host=127.0.0.1;Port=5432\"\n", raw);
+
+        Assert.Equal("billing.service", model.UnitName);
+        Assert.Equal("deploy", model.User);
+        Assert.Equal(3, model.Environment.Count);
+    }
+
+    [Fact]
     public void Patch_Preserves_Comments_Order_And_CustomDirectives_Like_KillSignal()
     {
         var (_, initial) = ServiceUnitParser.CreateComprehensiveTemplate(

@@ -1,0 +1,38 @@
+﻿<Project>
+  <PropertyGroup>
+    <FrontendDir>$(MSBuildThisFileDirectory)..\DeployOps.Web</FrontendDir>
+    <FrontendInstallMode>Auto</FrontendInstallMode> <!-- Auto | Always | Ci | Skip -->
+    <FrontendPackageManager>npm</FrontendPackageManager> <!-- npm | pnpm | yarn -->
+    <FrontendBuildScript>build</FrontendBuildScript>
+    <FrontendDistDir>$(FrontendDir)\dist</FrontendDistDir>
+    <FrontendCopyToWwwroot>true</FrontendCopyToWwwroot>
+    <FrontendTargetWwwroot>$(MSBuildThisFileDirectory)wwwroot</FrontendTargetWwwroot>
+  </PropertyGroup>
+
+  <Target Name="BuildFrontendAssets"
+          BeforeTargets="ComputeFilesToPublish"
+          Condition="'$(SkipFrontendBuild)' != 'true'">
+    <Message Importance="high" Text="[ReleaseStudio] Building frontend in $(FrontendDir)..." />
+    <Exec WorkingDirectory="$(FrontendDir)"
+          Command="$(FrontendPackageManager) install"
+          Condition="'$(FrontendInstallMode)' == 'Always' OR ('$(FrontendInstallMode)' == 'Auto' AND !Exists('$(FrontendDir)\node_modules'))" />
+    <Exec WorkingDirectory="$(FrontendDir)"
+          Command="$(FrontendPackageManager) ci"
+          Condition="'$(FrontendInstallMode)' == 'Ci'" />
+    <Exec WorkingDirectory="$(FrontendDir)"
+          Command="$(FrontendPackageManager) run $(FrontendBuildScript)" />
+
+    <PropertyGroup>
+      <_ResolvedFrontendDistDir>$([MSBuild]::NormalizeDirectory('$(FrontendDistDir)'))</_ResolvedFrontendDistDir>
+      <_ResolvedFrontendTargetWwwroot>$([MSBuild]::NormalizeDirectory('$(FrontendTargetWwwroot)'))</_ResolvedFrontendTargetWwwroot>
+      <_ShouldCopyFrontend Condition="'$(FrontendCopyToWwwroot)' == 'true' AND '$(_ResolvedFrontendDistDir)' != '$(_ResolvedFrontendTargetWwwroot)'">true</_ShouldCopyFrontend>
+    </PropertyGroup>
+    <ItemGroup Condition="'$(_ShouldCopyFrontend)' == 'true'">
+      <_FrontendBuildFiles Include="$(FrontendDistDir)\**\*" />
+    </ItemGroup>
+    <RemoveDir Directories="$(FrontendTargetWwwroot)" Condition="'$(_ShouldCopyFrontend)' == 'true' AND Exists('$(FrontendTargetWwwroot)')" />
+    <Copy SourceFiles="@(_FrontendBuildFiles)"
+          DestinationFiles="@(_FrontendBuildFiles->'$(FrontendTargetWwwroot)\%(RecursiveDir)%(Filename)%(Extension)')"
+          Condition="'$(_ShouldCopyFrontend)' == 'true'" />
+  </Target>
+</Project>

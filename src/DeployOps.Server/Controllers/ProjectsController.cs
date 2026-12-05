@@ -3,6 +3,7 @@ using DeployOps.Server.Data;
 using DeployOps.Server.Data.Entities;
 using DeployOps.Server.Models;
 using DeployOps.Server.Security;
+using DeployOps.Server.Services.Pipeline;
 using DeployOps.Server.Services.Sync;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -78,6 +79,7 @@ public sealed class ProjectsController(DeployOpsDbContext db) : ControllerBase
             BackupBeforeDeploy = req.BackupBeforeDeploy,
             BackupDir = string.IsNullOrWhiteSpace(req.BackupDir) ? null : PosixShellEscaper.ValidateRemoteDirectory(req.BackupDir),
             BuildEnabled = req.BuildEnabled,
+            CleanPublishDirBeforeBuild = req.BuildEnabled && req.CleanPublishDirBeforeBuild,
             BuildWorkingDir = string.IsNullOrWhiteSpace(req.BuildWorkingDir) ? null : req.BuildWorkingDir.Trim(),
             BuildCommand = string.IsNullOrWhiteSpace(req.BuildCommand) ? null : req.BuildCommand.Trim(),
             PreDeployHook = string.IsNullOrWhiteSpace(req.PreDeployHook) ? null : req.PreDeployHook.Trim(),
@@ -115,6 +117,7 @@ public sealed class ProjectsController(DeployOpsDbContext db) : ControllerBase
         entity.BackupBeforeDeploy = req.BackupBeforeDeploy;
         entity.BackupDir = string.IsNullOrWhiteSpace(req.BackupDir) ? null : PosixShellEscaper.ValidateRemoteDirectory(req.BackupDir);
         entity.BuildEnabled = req.BuildEnabled;
+        entity.CleanPublishDirBeforeBuild = req.BuildEnabled && req.CleanPublishDirBeforeBuild;
         entity.BuildWorkingDir = string.IsNullOrWhiteSpace(req.BuildWorkingDir) ? null : req.BuildWorkingDir.Trim();
         entity.BuildCommand = string.IsNullOrWhiteSpace(req.BuildCommand) ? null : req.BuildCommand.Trim();
         entity.PreDeployHook = string.IsNullOrWhiteSpace(req.PreDeployHook) ? null : req.PreDeployHook.Trim();
@@ -149,6 +152,9 @@ public sealed class ProjectsController(DeployOpsDbContext db) : ControllerBase
     {
         if (string.IsNullOrWhiteSpace(req.Name)) throw new DeployOpsException("INVALID_PROJECT", "项目名称不能为空。");
         if (string.IsNullOrWhiteSpace(req.LocalPublishDir)) throw new DeployOpsException("INVALID_PROJECT", "本地发布目录不能为空。");
+        if (req.BuildEnabled) LocalPublishCommand.ValidateDirectory(req.LocalPublishDir);
+        if (req.BuildEnabled && req.CleanPublishDirBeforeBuild)
+            LocalPublishDirectory.ValidateCleanupTarget(req.LocalPublishDir.Trim(), req.BuildWorkingDir?.Trim());
         PosixShellEscaper.ValidateRemoteDirectory(req.RemoteWorkDir);
 
         var host = await db.Hosts.FindAsync([req.HostId], ct)
@@ -217,8 +223,9 @@ public sealed class ProjectsController(DeployOpsDbContext db) : ControllerBase
             p.BackupBeforeDeploy,
             p.BackupDir,
             p.BuildEnabled,
+            p.CleanPublishDirBeforeBuild,
             p.BuildWorkingDir,
-            p.BuildCommand,
+            p.BuildEnabled ? LocalPublishCommand.WithOutput(p.BuildCommand, p.LocalPublishDir) : p.BuildCommand,
             p.PreDeployHook,
             p.PostDeployHook,
             execs,

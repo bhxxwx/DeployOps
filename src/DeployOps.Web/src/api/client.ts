@@ -1,5 +1,6 @@
 import type {
   AppLogRecentResponseDto,
+  AspNetTemplateConfigDto,
   CertbotCommandResultDto,
   CertbotOverviewDto,
   ConfigureCertbotAutoRenewRequest,
@@ -24,6 +25,7 @@ import type {
   NginxLogsResponseDto,
   NginxOverviewDto,
   NginxServiceActionRequest,
+  PreviewAspNetTemplateRequest,
   ProjectDirectoryListingDto,
   ProjectDto,
   ProjectFileActionResultDto,
@@ -162,6 +164,22 @@ export const systemdApi = {
     }),
   template: (req: SystemdTemplateRequest) =>
     request<{ model: SystemdUnitModelDto; rawContent: string }>('/api/systemd/template', {
+      method: 'POST',
+      body: JSON.stringify(req),
+    }),
+  getAspNetTemplateConfig: () =>
+    request<AspNetTemplateConfigDto>('/api/systemd/template/aspnet/config'),
+  saveAspNetTemplateConfig: (content: string) =>
+    request<AspNetTemplateConfigDto>('/api/systemd/template/aspnet/config', {
+      method: 'PUT',
+      body: JSON.stringify({ content }),
+    }),
+  resetAspNetTemplateConfig: () =>
+    request<AspNetTemplateConfigDto>('/api/systemd/template/aspnet/config', {
+      method: 'DELETE',
+    }),
+  previewAspNetTemplate: (req: PreviewAspNetTemplateRequest) =>
+    request<{ model: SystemdUnitModelDto; rawContent: string }>('/api/systemd/template/aspnet/preview', {
       method: 'POST',
       body: JSON.stringify(req),
     }),

@@ -7,12 +7,115 @@ namespace DeployOps.Server.Services.Systemd;
 
 public static partial class ServiceUnitParser
 {
-    private static readonly string[] DefaultAspNetEnvOrder =
+    public const string DefaultEnvMergeComment = "# 以下为从 tmux 进程提取的环境变量，请核对后保留";
+
+    public static readonly IReadOnlyList<SystemdTemplatePlaceholderDto> TemplatePlaceholders =
     [
-        "ASPNETCORE_ENVIRONMENT",
-        "ASPNETCORE_FORWARDEDHEADERS_ENABLED",
-        "DOTNET_NOLOGO"
+        new("{{unitName}}", "服务 Unit 名", "完整服务文件名（自动补齐 .service）", "myapp.service"),
+        new("{{shortName}}", "服务短名", "去掉 .service 后缀的名称，常用于日志标识和默认路径", "myapp"),
+        new("{{description}}", "服务描述", "[Unit] Description 描述文本", "ASP.NET Core Service (myapp)"),
+        new("{{workingDirectory}}", "工作目录", "应用部署根目录 WorkingDirectory", "/var/www/myapp"),
+        new("{{execStart}}", "启动命令", "进程启动命令 ExecStart", "/usr/bin/dotnet /var/www/myapp/myapp.dll"),
+        new("{{user}}", "运行用户", "服务运行 Linux 用户名 User", "www-data"),
+        new("{{group}}", "运行用户组", "服务运行用户组 Group（默认同 User）", "www-data"),
+        new("{{exampleNonRootUser}}", "非 root 示例用户", "当 User 为 root 时回退为服务短名，否则等于 User", "www-data"),
     ];
+
+    public static readonly string DefaultAspNetTemplateSource = PosixShellEscaper.NormalizeToLf(
+        """
+        [Unit]
+        Description={{description}}
+        After=network-online.target
+        Wants=network-online.target
+
+        # 防止崩溃循环：60秒内最多启动5次，超出则进入failed状态等待人工介入
+        # 注意：StartLimit* 必须写在 [Unit] 段，写在 [Service] 段在新版 systemd 中不生效
+        StartLimitIntervalSec=60
+        StartLimitBurst=5
+
+        [Service]
+        # 启动类型：exec 会等待 ExecStart 真正执行成功，比 simple 更严格
+        Type=exec
+
+        # 运行身份：强烈建议使用专用非 root 用户（需提前创建）
+        # sudo useradd --system --shell /usr/sbin/nologin --home-dir {{workingDirectory}} {{exampleNonRootUser}}
+        # 若该用户没有同名用户组，可修改或删除下方 Group 行（不写时 systemd 自动使用其主用户组）
+        User={{user}}
+        Group={{group}}
+
+        WorkingDirectory={{workingDirectory}}
+        ExecStart={{execStart}}
+
+        # 重启策略：生产环境推荐 on-failure，仅异常退出时重启
+        # 若业务要求任何退出都必须拉起，可改为 always，但需知晓其调试时的副作用
+        Restart=on-failure
+        RestartSec=10
+
+        # 停止信号：.NET 的优雅关闭监听的是 SIGTERM，而非 SIGINT
+        KillSignal=SIGTERM
+        TimeoutStopSec=90
+
+        # 环境变量：仅保留 ASP.NET Core 运行所需，避免残留交互式 shell 变量
+        Environment=ASPNETCORE_ENVIRONMENT=Production
+        Environment=ASPNETCORE_FORWARDEDHEADERS_ENABLED=true
+        Environment=DOTNET_NOLOGO=true
+
+        # 资源限制：MemoryMax 为硬上限，超出会被 OOM 杀掉，请根据实际负载调整
+        # 可叠加 MemoryHigh=400M 作为软限制，触发更早的内存回收
+        MemoryMax=800M
+        LimitNOFILE=65535
+
+        # 安全沙箱（默认全部注释，避免与 /home、/root 路径或现有写权限冲突，请按需取消注释并测试验证）：
+        #
+        # [禁止提权] 阻止进程及其子进程通过 setuid/setgid/capabilities 获取新权限
+        # 影响：若程序内部需要调用 sudo 或提权工具会失败；一般 Web 服务无副作用，推荐优先开启
+        # NoNewPrivileges=true
+        #
+        # [独立临时目录] 为服务分配私有的 /tmp 和 /var/tmp，与宿主机其他进程隔离
+        # 影响：若需通过 /tmp 与宿主机其他进程共享文件或 Unix Socket 将无法互通
+        # PrivateTmp=true
+        #
+        # [文件系统只读保护] strict 会将整个文件系统挂载为只读，仅下方 ReadWritePaths 指定的目录可写
+        # 影响：开启后必须同时配置 ReadWritePaths，否则写日志、SQLite、上传文件等会报 Read-only file system
+        # ProtectSystem=strict
+        #
+        # [家目录隔离] true 会使 /home、/root、/run/user 完全不可见（可改为 read-only 仅允许只读）
+        # 影响：若 WorkingDirectory 或 ExecStart 位于 /home 或 /root 下，设为 true 会导致启动失败 (200/CHDIR)
+        #       此时切勿设为 true，应保持注释或改为 ProtectHome=read-only 并配合 ReadWritePaths
+        # ProtectHome=true
+        #
+        # [可写目录白名单] 配合 ProtectSystem=strict 使用，声明服务允许写入的路径（空格分隔或写多行）
+        # 影响：需覆盖应用工作目录、日志目录和数据目录；未列出的路径均不可写
+        # ReadWritePaths={{workingDirectory}}
+        # 如果应用需要写日志或数据到其他目录，继续追加 ReadWritePaths：
+        # ReadWritePaths=/var/log/{{shortName}} /var/lib/{{shortName}}
+
+        # 可选进阶加固（建议在测试环境逐项验证后再启用）：
+        #
+        # [禁止加载内核模块] 阻止服务加载/卸载 Linux 内核模块；影响：普通业务服务无影响
+        # ProtectKernelModules=true
+        #
+        # [保护 cgroups] 将 /sys/fs/cgroup 挂载为只读；影响：容器管理或需修改 cgroup 的监控工具会受限
+        # ProtectControlGroups=true
+        #
+        # [禁止 SUID/SGID] 禁止创建带 SUID/SGID 权限位的文件；影响：普通业务服务无影响
+        # RestrictSUIDSGID=true
+        #
+        # [限制网络协议族] 仅允许本机 Socket 与 IPv4/IPv6 网络通信；影响：使用 Netlink/原始套接字等底层协议的程序会失败
+        # RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+        #
+        # [禁用 Core Dump] 崩溃时不生成 core 转储文件，防止敏感内存数据落盘；影响：无法用 core 文件事后调试崩溃
+        # LimitCORE=0
+
+        # 日志标识：便于 journalctl -t {{shortName}} 精确过滤
+        SyslogIdentifier={{shortName}}
+
+        [Install]
+        WantedBy=multi-user.target
+        """);
+
+    [GeneratedRegex(@"\{\{(unitName|shortName|description|workingDirectory|execStart|user|group|exampleNonRootUser)\}\}", RegexOptions.IgnoreCase | RegexOptions.Compiled)]
+    private static partial Regex TemplatePlaceholderRegex();
 
     [GeneratedRegex(@"^(\s*#\s*ReadWritePaths\s*=)(.*)$", RegexOptions.IgnoreCase | RegexOptions.Compiled)]
     private static partial Regex CommentedReadWritePathsRegex();
@@ -181,7 +284,29 @@ public static partial class ServiceUnitParser
         string? execStart = null,
         string? user = null,
         string? group = null,
-        IReadOnlyList<EnvVarPairDto>? extractedEnvVars = null)
+        IReadOnlyList<EnvVarPairDto>? extractedEnvVars = null,
+        string? envMergeComment = null)
+        => RenderFromTemplate(
+            DefaultAspNetTemplateSource,
+            unitName,
+            description,
+            workingDirectory,
+            execStart,
+            user,
+            group,
+            extractedEnvVars,
+            envMergeComment);
+
+    public static (SystemdUnitModelDto Model, string RawContent) RenderFromTemplate(
+        string templateSource,
+        string unitName,
+        string? description = null,
+        string? workingDirectory = null,
+        string? execStart = null,
+        string? user = null,
+        string? group = null,
+        IReadOnlyList<EnvVarPairDto>? extractedEnvVars = null,
+        string? envMergeComment = null)
     {
         var validUnit = PosixShellEscaper.ValidateUnitName(unitName);
         var shortName = StripServiceSuffix(validUnit);
@@ -199,150 +324,144 @@ public static partial class ServiceUnitParser
         var runGroup = !string.IsNullOrWhiteSpace(group) ? group.Trim() : runUser;
         var exampleNonRootUser = string.Equals(runUser, "root", StringComparison.Ordinal) ? shortName : runUser;
 
-        var defaultKeys = new HashSet<string>(DefaultAspNetEnvOrder, StringComparer.Ordinal);
-        var extractedMap = new Dictionary<string, string>(StringComparer.Ordinal);
-        var remainingKeys = new List<string>();
-
-        if (extractedEnvVars is not null)
+        var tokens = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
         {
-            foreach (var env in extractedEnvVars)
-            {
-                if (string.IsNullOrWhiteSpace(env.Key))
-                {
-                    continue;
-                }
-
-                var key = env.Key.Trim();
-                var value = env.Value ?? string.Empty;
-                extractedMap[key] = value;
-
-                if (!defaultKeys.Contains(key))
-                {
-                    remainingKeys.Remove(key);
-                    remainingKeys.Add(key);
-                }
-            }
-        }
-
-        var defaultEnvLines = new[]
-        {
-            FormatEnvironmentLine(new EnvVarPairDto(
-                "ASPNETCORE_ENVIRONMENT",
-                extractedMap.TryGetValue("ASPNETCORE_ENVIRONMENT", out var envVal) ? envVal : "Production")),
-            FormatEnvironmentLine(new EnvVarPairDto(
-                "ASPNETCORE_FORWARDEDHEADERS_ENABLED",
-                extractedMap.TryGetValue("ASPNETCORE_FORWARDEDHEADERS_ENABLED", out var fwdVal) ? fwdVal : "true")),
-            FormatEnvironmentLine(new EnvVarPairDto(
-                "DOTNET_NOLOGO",
-                extractedMap.TryGetValue("DOTNET_NOLOGO", out var nologoVal) ? nologoVal : "true")),
+            ["unitName"] = validUnit,
+            ["shortName"] = shortName,
+            ["description"] = desc,
+            ["workingDirectory"] = workDir,
+            ["execStart"] = exec,
+            ["user"] = runUser,
+            ["group"] = runGroup,
+            ["exampleNonRootUser"] = exampleNonRootUser,
         };
 
-        var sb = new StringBuilder();
-        sb.Append("[Unit]\n");
-        sb.Append("Description=").Append(desc).Append('\n');
-        sb.Append("After=network-online.target\n");
-        sb.Append("Wants=network-online.target\n");
-        sb.Append('\n');
-        sb.Append("# 防止崩溃循环：60秒内最多启动5次，超出则进入failed状态等待人工介入\n");
-        sb.Append("# 注意：StartLimit* 必须写在 [Unit] 段，写在 [Service] 段在新版 systemd 中不生效\n");
-        sb.Append("StartLimitIntervalSec=60\n");
-        sb.Append("StartLimitBurst=5\n");
-        sb.Append('\n');
-        sb.Append("[Service]\n");
-        sb.Append("# 启动类型：exec 会等待 ExecStart 真正执行成功，比 simple 更严格\n");
-        sb.Append("Type=exec\n");
-        sb.Append('\n');
-        sb.Append("# 运行身份：强烈建议使用专用非 root 用户（需提前创建）\n");
-        sb.Append("# sudo useradd --system --shell /usr/sbin/nologin --home-dir ").Append(workDir).Append(' ').Append(exampleNonRootUser).Append('\n');
-        sb.Append("# 若该用户没有同名用户组，可修改或删除下方 Group 行（不写时 systemd 自动使用其主用户组）\n");
-        sb.Append("User=").Append(runUser).Append('\n');
-        sb.Append("Group=").Append(runGroup).Append('\n');
-        sb.Append('\n');
-        sb.Append("WorkingDirectory=").Append(workDir).Append('\n');
-        sb.Append("ExecStart=").Append(exec).Append('\n');
-        sb.Append('\n');
-        sb.Append("# 重启策略：生产环境推荐 on-failure，仅异常退出时重启\n");
-        sb.Append("# 若业务要求任何退出都必须拉起，可改为 always，但需知晓其调试时的副作用\n");
-        sb.Append("Restart=on-failure\n");
-        sb.Append("RestartSec=10\n");
-        sb.Append('\n');
-        sb.Append("# 停止信号：.NET 的优雅关闭监听的是 SIGTERM，而非 SIGINT\n");
-        sb.Append("KillSignal=SIGTERM\n");
-        sb.Append("TimeoutStopSec=90\n");
-        sb.Append('\n');
-        sb.Append("# 环境变量：仅保留 ASP.NET Core 运行所需，避免残留交互式 shell 变量\n");
-        foreach (var line in defaultEnvLines)
+        var normalizedTemplate = PosixShellEscaper.NormalizeToLf(
+            string.IsNullOrWhiteSpace(templateSource) ? DefaultAspNetTemplateSource : templateSource);
+
+        var rendered = TemplatePlaceholderRegex().Replace(
+            normalizedTemplate,
+            match => tokens.TryGetValue(match.Groups[1].Value, out var value) ? value : match.Value);
+
+        if (extractedEnvVars is { Count: > 0 })
         {
-            sb.Append(line).Append('\n');
+            rendered = MergeTemplateEnvironmentVariables(
+                rendered,
+                extractedEnvVars,
+                envMergeComment ?? DefaultEnvMergeComment);
         }
 
-        if (remainingKeys.Count > 0)
+        var raw = PosixShellEscaper.NormalizeToLf(rendered);
+        var model = Parse(validUnit, raw);
+        return (model, raw);
+    }
+
+    private static string MergeTemplateEnvironmentVariables(
+        string renderedContent,
+        IReadOnlyList<EnvVarPairDto> incomingEnvVars,
+        string? commentLine)
+    {
+        var incomingMap = new Dictionary<string, string>(StringComparer.Ordinal);
+        var incomingOrder = new List<string>();
+        foreach (var env in incomingEnvVars)
         {
-            sb.Append('\n');
-            sb.Append("# 以下为从 tmux 进程提取的环境变量，请核对后保留\n");
-            foreach (var key in remainingKeys)
+            if (string.IsNullOrWhiteSpace(env.Key))
             {
-                sb.Append(FormatEnvironmentLine(new EnvVarPairDto(key, extractedMap[key]))).Append('\n');
+                continue;
+            }
+
+            var key = env.Key.Trim();
+            var value = env.Value ?? string.Empty;
+            if (!incomingMap.ContainsKey(key))
+            {
+                incomingOrder.Add(key);
+            }
+            incomingMap[key] = value;
+        }
+
+        if (incomingOrder.Count == 0)
+        {
+            return renderedContent;
+        }
+
+        var lines = renderedContent.Split('\n').ToList();
+        if (lines.Count > 0 && lines[^1].Length == 0)
+        {
+            lines.RemoveAt(lines.Count - 1);
+        }
+
+        var mergedKeys = new HashSet<string>(StringComparer.Ordinal);
+        var lastEnvLineIdx = -1;
+        var currentSection = string.Empty;
+
+        for (var i = 0; i < lines.Count; i++)
+        {
+            var trimmed = lines[i].Trim();
+            if (trimmed.StartsWith('[') && trimmed.EndsWith(']'))
+            {
+                currentSection = trimmed[1..^1].Trim().ToLowerInvariant();
+                continue;
+            }
+
+            if (currentSection == "service" &&
+                TryParseActiveKeyValue(lines[i], out var key, out var value) &&
+                key.Equals("Environment", StringComparison.OrdinalIgnoreCase))
+            {
+                lastEnvLineIdx = i;
+                var pairs = ParseEnvironmentLine(value).ToList();
+                if (pairs.Count == 1 && incomingMap.TryGetValue(pairs[0].Key, out var overrideVal))
+                {
+                    lines[i] = FormatEnvironmentLine(new EnvVarPairDto(pairs[0].Key, overrideVal));
+                    mergedKeys.Add(pairs[0].Key);
+                }
             }
         }
 
-        sb.Append('\n');
-        sb.Append("# 资源限制：MemoryMax 为硬上限，超出会被 OOM 杀掉，请根据实际负载调整\n");
-        sb.Append("# 可叠加 MemoryHigh=400M 作为软限制，触发更早的内存回收\n");
-        sb.Append("MemoryMax=800M\n");
-        sb.Append("LimitNOFILE=65535\n");
-        sb.Append('\n');
-        sb.Append("# 安全沙箱（默认全部注释，避免与 /home、/root 路径或现有写权限冲突，请按需取消注释并测试验证）：\n");
-        sb.Append("#\n");
-        sb.Append("# [禁止提权] 阻止进程及其子进程通过 setuid/setgid/capabilities 获取新权限\n");
-        sb.Append("# 影响：若程序内部需要调用 sudo 或提权工具会失败；一般 Web 服务无副作用，推荐优先开启\n");
-        sb.Append("# NoNewPrivileges=true\n");
-        sb.Append("#\n");
-        sb.Append("# [独立临时目录] 为服务分配私有的 /tmp 和 /var/tmp，与宿主机其他进程隔离\n");
-        sb.Append("# 影响：若需通过 /tmp 与宿主机其他进程共享文件或 Unix Socket 将无法互通\n");
-        sb.Append("# PrivateTmp=true\n");
-        sb.Append("#\n");
-        sb.Append("# [文件系统只读保护] strict 会将整个文件系统挂载为只读，仅下方 ReadWritePaths 指定的目录可写\n");
-        sb.Append("# 影响：开启后必须同时配置 ReadWritePaths，否则写日志、SQLite、上传文件等会报 Read-only file system\n");
-        sb.Append("# ProtectSystem=strict\n");
-        sb.Append("#\n");
-        sb.Append("# [家目录隔离] true 会使 /home、/root、/run/user 完全不可见（可改为 read-only 仅允许只读）\n");
-        sb.Append("# 影响：若 WorkingDirectory 或 ExecStart 位于 /home 或 /root 下，设为 true 会导致启动失败 (200/CHDIR)\n");
-        sb.Append("#       此时切勿设为 true，应保持注释或改为 ProtectHome=read-only 并配合 ReadWritePaths\n");
-        sb.Append("# ProtectHome=true\n");
-        sb.Append("#\n");
-        sb.Append("# [可写目录白名单] 配合 ProtectSystem=strict 使用，声明服务允许写入的路径（空格分隔或写多行）\n");
-        sb.Append("# 影响：需覆盖应用工作目录、日志目录和数据目录；未列出的路径均不可写\n");
-        sb.Append("# ReadWritePaths=").Append(workDir).Append('\n');
-        sb.Append("# 如果应用需要写日志或数据到其他目录，继续追加 ReadWritePaths：\n");
-        sb.Append("# ReadWritePaths=/var/log/").Append(shortName).Append(" /var/lib/").Append(shortName).Append('\n');
-        sb.Append('\n');
-        sb.Append("# 可选进阶加固（建议在测试环境逐项验证后再启用）：\n");
-        sb.Append("#\n");
-        sb.Append("# [禁止加载内核模块] 阻止服务加载/卸载 Linux 内核模块；影响：普通业务服务无影响\n");
-        sb.Append("# ProtectKernelModules=true\n");
-        sb.Append("#\n");
-        sb.Append("# [保护 cgroups] 将 /sys/fs/cgroup 挂载为只读；影响：容器管理或需修改 cgroup 的监控工具会受限\n");
-        sb.Append("# ProtectControlGroups=true\n");
-        sb.Append("#\n");
-        sb.Append("# [禁止 SUID/SGID] 禁止创建带 SUID/SGID 权限位的文件；影响：普通业务服务无影响\n");
-        sb.Append("# RestrictSUIDSGID=true\n");
-        sb.Append("#\n");
-        sb.Append("# [限制网络协议族] 仅允许本机 Socket 与 IPv4/IPv6 网络通信；影响：使用 Netlink/原始套接字等底层协议的程序会失败\n");
-        sb.Append("# RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6\n");
-        sb.Append("#\n");
-        sb.Append("# [禁用 Core Dump] 崩溃时不生成 core 转储文件，防止敏感内存数据落盘；影响：无法用 core 文件事后调试崩溃\n");
-        sb.Append("# LimitCORE=0\n");
-        sb.Append('\n');
-        sb.Append("# 日志标识：便于 journalctl -t ").Append(shortName).Append(" 精确过滤\n");
-        sb.Append("SyslogIdentifier=").Append(shortName).Append('\n');
-        sb.Append('\n');
-        sb.Append("[Install]\n");
-        sb.Append("WantedBy=multi-user.target\n");
+        var remainingKeys = incomingOrder.Where(k => !mergedKeys.Contains(k)).ToList();
+        if (remainingKeys.Count > 0)
+        {
+            var insertBlock = new List<string>();
+            int insertIdx;
 
-        var raw = PosixShellEscaper.NormalizeToLf(sb.ToString());
-        var model = Parse(validUnit, raw);
-        return (model, raw);
+            if (lastEnvLineIdx >= 0)
+            {
+                insertIdx = lastEnvLineIdx + 1;
+                if (!string.IsNullOrWhiteSpace(lines[lastEnvLineIdx]))
+                {
+                    insertBlock.Add(string.Empty);
+                }
+            }
+            else
+            {
+                var bounds = FindSectionBounds(lines, "service");
+                if (bounds is null)
+                {
+                    EnsureSection(lines, "[Service]");
+                    bounds = FindSectionBounds(lines, "service");
+                }
+                var (bodyStart, bodyEnd) = bounds!.Value;
+                insertIdx = GetSectionInsertIndex(lines, bodyStart, bodyEnd);
+                if (insertIdx > bodyStart && !string.IsNullOrWhiteSpace(lines[insertIdx - 1]))
+                {
+                    insertBlock.Add(string.Empty);
+                }
+            }
+
+            if (!string.IsNullOrWhiteSpace(commentLine))
+            {
+                var trimmedComment = commentLine.Trim();
+                insertBlock.Add(trimmedComment.StartsWith('#') ? trimmedComment : $"# {trimmedComment}");
+            }
+
+            foreach (var key in remainingKeys)
+            {
+                insertBlock.Add(FormatEnvironmentLine(new EnvVarPairDto(key, incomingMap[key])));
+            }
+
+            lines.InsertRange(insertIdx, insertBlock);
+        }
+
+        return PosixShellEscaper.NormalizeToLf(string.Join('\n', lines));
     }
 
     public static string Patch(SystemdPatchRequest request)

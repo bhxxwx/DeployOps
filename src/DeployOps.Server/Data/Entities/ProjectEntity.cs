@@ -21,6 +21,7 @@ public sealed class ProjectEntity
     public string? BackupDir { get; set; }
 
     public bool BuildEnabled { get; set; }
+    public bool CleanPublishDirBeforeBuild { get; set; }
     public string? BuildWorkingDir { get; set; }
     public string? BuildCommand { get; set; }
 
